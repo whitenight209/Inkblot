@@ -144,7 +144,7 @@ struct Library: Codable {
 }
 
 @MainActor final class Store: ObservableObject {
-  private let index = NoteListIndex()
+  private let index: NoteListIndex
   var listings: NoteListIndex {
     index.refresh(db)
     return index
@@ -162,19 +162,26 @@ struct Library: Codable {
   // Every writer to this file shares one queue. Explicit saves (including
   // quit), publication and page creation must finish before returning.
   private let writer = DispatchQueue(label: "local.inkblot.library-writes", qos: .utility)
-  private var revision: UInt64 = 0
+  private(set) var revision: UInt64 = 0
   let url: URL
   var loaded: Bool { ready }
   convenience init(url: URL) {
     self.init(url: url, result: Result { try Library.read(url) })
   }
   static func open(_ url: URL) async -> Store {
-    let result = await Task.detached(priority: .userInitiated) {
-      Result { try Library.read(url) }
+    let initial = await Task.detached(priority: .userInitiated) {
+      let result = Result { try Library.read(url) }
+      let index = NoteListIndex()
+      if case .success(let db) = result {
+        index.refresh(db)
+        _ = index.results(.all, query: "", alphabetical: false)
+      }
+      return (result, index)
     }.value
-    return Store(url: url, result: result)
+    return Store(url: url, result: initial.0, index: initial.1)
   }
-  private init(url: URL, result: Result<Library, Error>) {
+  private init(url: URL, result: Result<Library, Error>, index: NoteListIndex = NoteListIndex()) {
+    self.index = index
     self.url = url
     do {
       db = try result.get()

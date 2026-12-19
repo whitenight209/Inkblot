@@ -1,6 +1,6 @@
 # Inkblot
 
-[0.0.5 릴리스 노트](RELEASE-0.0.5.md) · [Known Issues](../../KNOWN_ISSUES.md)
+[0.0.6 릴리스 노트](RELEASE-0.0.6.md) · [Known Issues](../../KNOWN_ISSUES.md)
 
 SwiftUI와 AppKit으로 만든 macOS 14 이상용 로컬 Markdown 메모 앱입니다. macOS 26.6.2와 Xcode의 Swift 6.2.4, Apple Silicon에서 빌드했습니다. Swift 패키지에 외부 의존성이 없습니다.
 

@@ -142,7 +142,8 @@ struct RichRow {
     // Ordinary body lines already have a zero-style span. Only parse a list
     // prefix or inline styles when one of their opening bytes is present.
     let first = raw.utf8.first ?? 0
-    let possibleList = first == 45 || first == 42 || first == 43 || first == 62
+    let possibleList =
+      first == 45 || first == 42 || first == 43 || first == 62
       || (48...57).contains(first)
     if !possibleList && !Inline.hasMarkers(raw) {
       plain = true
@@ -177,16 +178,20 @@ struct RichDocument {
   var rows: [RichRow] = []
   var length: Int { rows.last?.end ?? 0 }
   private(set) var visible = ""
-  init(_ text: String) {
+  init(_ text: String, cancellable: Bool = false) {
     source = text
     let lines = text.components(separatedBy: "\n")
     var code: String?
     var index = 0
     let tables = Dictionary(
-      uniqueKeysWithValues: Block.parseLines(lines).filter {
+      uniqueKeysWithValues: Block.parseLines(lines, cancellable: cancellable).filter {
         $0.kind == .table || $0.kind == .embed
       }.map { ($0.id, $0) })
     while index < lines.count {
+      if cancellable && Task.isCancelled {
+        self = RichDocument("")
+        return
+      }
       var row: RichRow
       if let table = tables[index], code == nil {
         let stop =
@@ -241,7 +246,8 @@ struct RichDocument {
     return next
   }
   func index(_ offset: Int) -> Int {
-    var low = 0, high = rows.count
+    var low = 0
+    var high = rows.count
     while low < high {
       let mid = low + (high - low) / 2
       if rows[mid].start <= offset { low = mid + 1 } else { high = mid }

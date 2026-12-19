@@ -8,6 +8,13 @@ final class NoteListIndex {
     let tags: Set<String>
     let smart: [UUID]
   }
+  private var byID = [UUID: Note]()
+  func matching(_ ids: [UUID], trash: Bool) -> [Note] {
+    ids.compactMap { id in
+      guard let note = byID[id], (note.deleted != nil) == trash else { return nil }
+      return note
+    }
+  }
   private var membership = [UUID: Membership]()
   private var groups = [Scope: [Note]]()
   private var rules = [Smart]()
@@ -16,15 +23,17 @@ final class NoteListIndex {
   private var grouped: (count: Int, sections: [Section])?
   // Only the visible prefix of the current results is grouped. Selection alone
   // does not change the query, calendar day or visible row count.
-  func sections(for prefix: ArraySlice<Note>, group: (Note) -> String) -> [Section] {
-    if let grouped, grouped.count == prefix.count { return grouped.sections }
+  func sections(for prefix: ArraySlice<Note>, cache: Bool = true, group: (Note) -> String)
+    -> [Section]
+  {
+    if cache, let grouped, grouped.count == prefix.count { return grouped.sections }
     var sections = [Section]()
     for note in prefix {
       let key = group(note)
       if sections.last?.name != key { sections.append((key, [])) }
       sections[sections.count - 1].notes.append(note)
     }
-    grouped = (prefix.count, sections)
+    if cache { grouped = (prefix.count, sections) }
     return sections
   }
 
@@ -50,10 +59,12 @@ final class NoteListIndex {
     let reuse = sameDay && rules == db.smart
     var fresh = [UUID: Membership]()
     var activeTags = Set<String>()
+    byID.removeAll(keepingCapacity: true)
     groups.removeAll(keepingCapacity: true)
     grouped = nil
     lastQuery = nil
     for note in db.notes {
+      byID[note.id] = note
       if note.deleted != nil {
         groups[.trash, default: []].append(note)
         continue

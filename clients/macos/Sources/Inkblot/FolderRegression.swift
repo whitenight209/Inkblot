@@ -10,7 +10,10 @@
       sample.smart = [Smart(name: "할 일", query: "", conditions: [.task])]
       for (i, f) in sample.folders.enumerated() {
         for j in 0..<(20 + i) {
-          let body = "# Group \(i) - \(j)\n- [ ] 내용 #확인\n두 번째 줄\n세 번째 줄\n" + (j == 0 ? "" : tail)
+          var body = "# Group \(i) - \(j)\n- [ ] 내용 #확인\n두 번째 줄\n세 번째 줄\n" + (j == 0 ? "" : tail)
+          if CommandLine.arguments.contains("--async-only"), i == 1, j == 0 {
+            body += String(repeating: tail, count: 40)
+          }
           sample.notes.append(
             Note(folder: f.id, body: body, updated: base.addingTimeInterval(-Double(j))))
         }
@@ -28,6 +31,65 @@
       guard let root = controller.view?.window?.contentView,
         let table = tables(root).first(where: { $0.numberOfRows > 40 })
       else { exit(146) }
+      if CommandLine.arguments.contains("--async-only") {
+        if reopened {
+          guard current?.body.hasPrefix("# 입력🙂Group 2 - 0") == true,
+            (controller.view as? RichView)?.document.source == current?.body,
+            db.notes.contains(where: { $0.title == "Group 1 - 0" })
+          else { exit(159) }
+          NSLog("Async saved edit reopened in the correct note")
+          return
+        }
+        let slow = results[1]
+        let fast = results[2]
+        NSLog("Slow %@ fast %@", slow.title, fast.title)
+        let start = ProcessInfo.processInfo.systemUptime
+        table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        await pause(120)
+        NSLog(
+          "Pending %d editable %d selected %d table %d",
+          (controller.view as? RichView)?.preparing == true ? 1 : 0,
+          controller.view?.isEditable == true ? 1 : 0, selection == slow.id ? 1 : 0,
+          table.selectedRow)
+        guard let pending = controller.view as? RichView, pending.preparing,
+          !pending.isEditable, selection == slow.id, table.selectedRow == 2
+        else { exit(153) }
+        table.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+        for _ in 0..<80 {
+          if let v = controller.view as? RichView, v.document.source == fast.body, v.isEditable {
+            break
+          }
+          await pause(5)
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        guard elapsed < 0.65, selection == fast.id, let editor = controller.view as? RichView,
+          editor.document.source == fast.body, editor.isEditable
+        else { exit(154) }
+        NSLog("Async ready in %.1f ms during 650ms load", elapsed * 1000)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        editor.insertText("입력🙂", replacementRange: editor.selectedRange())
+        await pause(750)
+        guard current?.body.hasPrefix("# 입력🙂") == true,
+          db.notes.first(where: { $0.id == slow.id }) == slow
+        else { exit(155) }
+        editor.undo(nil)
+        await pause(120)
+        guard current?.body == fast.body else { exit(156) }
+        editor.redo(nil)
+        await pause(150)
+        guard current?.body.hasPrefix("# 입력🙂Group 2 - 0") == true else { exit(160) }
+        store.save()
+        query = "NoMatch"
+        await pause(25)
+        query = "Group 12 - 4"
+        await pause(500)
+        guard results == db.matches(.all, query: query), !results.isEmpty else { exit(157) }
+        query = ""
+        await pause(100)
+        guard results.count == db.notes.count else { exit(158) }
+        NSLog("Async latest selection, typing, undo and search OK")
+        return
+      }
       if CommandLine.arguments.contains("--selection-only") {
         guard let window = table.window else { exit(149) }
         window.makeKeyAndOrderFront(nil)

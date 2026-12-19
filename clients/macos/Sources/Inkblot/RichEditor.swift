@@ -13,10 +13,13 @@ import SwiftUI
       let style = NSMutableParagraphStyle()
       style.lineSpacing = 4
       style.paragraphSpacing = 4
-      value.append(NSAttributedString(string: plain, attributes: [
-        .paragraphStyle: style, .foregroundColor: NSColor.labelColor,
-        .font: NSFont.systemFont(ofSize: size, weight: .regular),
-      ]))
+      value.append(
+        NSAttributedString(
+          string: plain,
+          attributes: [
+            .paragraphStyle: style, .foregroundColor: NSColor.labelColor,
+            .font: NSFont.systemFont(ofSize: size, weight: .regular),
+          ]))
       plain = ""
     }
     for i in line.map({ $0..<($0 + 1) }) ?? rows.indices {
@@ -237,7 +240,62 @@ import SwiftUI
     insertText(value, replacementRange: range)
     return true
   }
-  func load(_ source: String, size: CGFloat) {
+  private var opening: Task<Void, Never>?
+  private var openingSource: String?
+  private var openingSize: CGFloat = 15
+  private var indicator: NSProgressIndicator?
+  var preparing: Bool { opening != nil }
+
+  func cancelOpen() {
+    opening?.cancel()
+    opening = nil
+    openingSource = nil
+    indicator?.removeFromSuperview()
+    indicator = nil
+  }
+
+  // SwiftUI creates a separate editor for each note. Keep the view mounted
+  // for focus, but never let a placeholder become an editable empty note.
+  func open(_ source: String, size: CGFloat, controller: TextController) {
+    openingSize = size
+    if let openingSource, openingSource.utf8.elementsEqual(source.utf8) { return }
+    cancelOpen()
+    if source.isEmpty || document.source.utf8.elementsEqual(source.utf8) {
+      isEditable = true
+      load(source, size: size)
+      return
+    }
+    if let document = controller.cache.lookup(source) {
+      isEditable = true
+      load(source, size: size, prepared: document)
+      return
+    }
+    isEditable = false
+    openingSource = source
+    opening = Task { [weak self, weak controller] in
+      let delayed = Task { [weak self] in
+        do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+        guard !Task.isCancelled, let self else { return }
+        let spinner = NSProgressIndicator(frame: NSRect(x: 24, y: 12, width: 18, height: 18))
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        self.addSubview(spinner)
+        self.indicator = spinner
+        spinner.startAnimation(nil)
+      }
+      defer { delayed.cancel() }
+      guard let result = await DocumentWork.run({ PreparedBody(source) }),
+        !Task.isCancelled, let self, controller?.view === self,
+        self.openingSource?.utf8.elementsEqual(source.utf8) == true
+      else { return }
+      self.opening = nil
+      self.cancelOpen()
+      self.load(source, size: self.openingSize, prepared: result.document)
+      self.isEditable = true
+    }
+  }
+
+  func load(_ source: String, size: CGFloat, prepared: RichDocument? = nil) {
     guard !hasMarkedText(), !composing else { return }
     let different = !source.utf8.elementsEqual(document.source.utf8)
     if different {
@@ -247,7 +305,7 @@ import SwiftUI
     }
     if different || pointSize != size || textStorage?.length == 0 {
       pointSize = size
-      document = RichDocument(source)
+      document = prepared ?? RichDocument(source)
       render(selectedRange())
     }
   }
@@ -336,6 +394,7 @@ import SwiftUI
   func textView(_ textView: NSTextView, shouldChangeTextIn r: NSRange, replacementString: String?)
     -> Bool
   {
+    if preparing { return false }
     if painting || composing || hasMarkedText() { return true }
     let first = document.index(r.location)
     let last = document.index(NSMaxRange(r))
@@ -369,6 +428,7 @@ import SwiftUI
     }
   }
   override func insertText(_ value: Any, replacementRange: NSRange) {
+    guard !preparing else { return }
     typing =
       !pasting && !composing && !hasMarkedText() && selectedRange().length == 0
       && (replacementRange.location == NSNotFound || replacementRange == selectedRange())
@@ -608,7 +668,12 @@ struct RichEditor: NSViewRepresentable {
     v.openTable = table
     v.presentEmbed = { [weak controller] request in controller?.embedRequest = request }
     v.unsupported = unsupported
-    v.load(text, size: size)
+    v.open(text, size: size, controller: controller)
+  }
+  static func dismantleNSView(_ scroll: NSScrollView, coordinator: ()) {
+    guard let editor = scroll.documentView as? RichView else { return }
+    editor.cancelOpen()
+    editor.changed = nil
   }
 }
 
@@ -685,6 +750,7 @@ extension RichView {
       })
   }
   func insertBlock(_ kind: InsertKind, slash: Bool = false) {
+    guard !preparing else { return }
     if hasMarkedText() { unmarkText() }
     let range = selectedRange()
     let i = document.index(range.location)

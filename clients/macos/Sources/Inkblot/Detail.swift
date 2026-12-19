@@ -49,7 +49,7 @@ extension Workspace {
           Preview(text: .constant(n.body), size: size, locked: true).id(n.id)
         }
         HStack(spacing: 10) {
-          Text(store.dirty ? "저장 중…" : "\(n.body.count)자").font(.caption).foregroundStyle(
+          NoteLength(source: n.body, saving: store.dirty).id(n.id).font(.caption).foregroundStyle(
             .secondary)
           if mode == .rich && n.canEdit {
             ViewThatFits {
@@ -496,6 +496,26 @@ struct NotePanes: View {
     }.onChange(of: mode) { _, _ in
       fraction = 0.5
       dragOrigin = nil
+    }
+  }
+}
+
+private struct NoteLength: View {
+  let source: String
+  let saving: Bool
+  @State private var count: Int?
+  var body: some View {
+    if source.utf8.count <= 1024 {
+      Text(saving ? "저장 중…" : "\(source.count)자")
+    } else {
+      Text(saving ? "저장 중…" : count.map { "\($0)자" } ?? "…")
+        .task(id: saving ? nil : DocumentVersion(source: source)) {
+          guard !saving else { return }
+          let snapshot = source
+          if let value = await DocumentWork.run({ snapshot.count }), !Task.isCancelled {
+            count = value
+          }
+        }
     }
   }
 }

@@ -60,6 +60,7 @@ enum Markdown {
   }
 }
 @MainActor final class TextController: ObservableObject {
+  let cache = BodyCache()
   weak var view: NSTextView?
   @Published var embedRequest: EmbedRequest?
   func focus() { if let view { view.window?.makeFirstResponder(view) } }

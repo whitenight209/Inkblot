@@ -126,6 +126,30 @@ struct Workspace: View {
   @State var scope: Scope? = .all
   @State var selection: UUID?
   @State var query = ""
+  @State private var hits: [UUID] = []
+  @State private var completedSearch: SearchRequest?
+  var searchRequest: SearchRequest? {
+    guard query.contains(where: { !$0.isWhitespace }) else { return nil }
+    return SearchRequest(
+      query: query, trash: scope == .trash, alphabetical: alphabetical, revision: store.revision)
+  }
+
+  @MainActor func runSearch() async {
+    guard let request = searchRequest else {
+      hits = []
+      completedSearch = nil
+      return
+    }
+    do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
+    let notes = db.notes
+    guard let found = await DocumentWork.run({ request.matches(notes) }),
+      !Task.isCancelled, request == searchRequest
+    else { return }
+    let changed = completedSearch?.query != request.query
+    hits = found
+    completedSearch = request
+    if changed && !found.contains(where: { $0 == selection }) { selection = found.first }
+  }
   @State var searching = false
   @State var showFormat = false
   @State var message = ""
@@ -137,7 +161,10 @@ struct Workspace: View {
   var db: Library { store.db }
   var current: Note? { db.notes.first { $0.id == selection } }
   var results: [Note] {
-    store.listings.results(scope ?? .all, query: query, alphabetical: alphabetical)
+    if let request = searchRequest {
+      return store.listings.matching(hits, trash: request.trash)
+    }
+    return store.listings.results(scope ?? .all, query: "", alphabetical: alphabetical)
   }
   var destination: UUID {
     if case .folder(let id) = scope, db.folders.contains(where: { $0.id == id }) { return id }
@@ -170,9 +197,12 @@ struct Workspace: View {
             query = ""
             if !results.contains(where: { $0.id == selection }) { selectFirst() }
           }
+          .task(id: searchRequest) { await runSearch() }
           .onChange(of: query) { _, _ in
             visibleRows = 80
-            if !results.contains(where: { $0.id == selection }) { selectFirst() }
+            if searchRequest == nil && !results.contains(where: { $0.id == selection }) {
+              selectFirst()
+            }
           }
           .sheet(item: $controller.embedRequest) { request in
             EmbedPanel(
@@ -255,7 +285,8 @@ struct Workspace: View {
       }
     }.listStyle(.sidebar)
       .contextMenu(forSelectionType: Scope.self) { keys in
-        if case .folder(let id) = keys.first, let folder = db.folders.first(where: { $0.id == id }) {
+        if case .folder(let id) = keys.first, let folder = db.folders.first(where: { $0.id == id })
+        {
           folderActions(folder)
         }
       }
@@ -282,6 +313,10 @@ struct Workspace: View {
     if days < 30 { return "지난 30일" }
     return date.formatted(.dateTime.year().month(.wide))
   }
+  private struct ListIdentity: Hashable {
+    let trash: Bool
+    let searching: Bool
+  }
   var listing: some View {
     let notes = results
     let limit = max(visibleRows, (notes.firstIndex { $0.id == selection } ?? 0) + 1)
@@ -292,7 +327,8 @@ struct Workspace: View {
       guard nextPage.contains(id), visibleRows <= limit else { return }
       visibleRows = limit + 80
     }
-    let sections = store.listings.sections(for: displayed, group: group)
+    let sections = store.listings.sections(
+      for: displayed, cache: searchRequest == nil, group: group)
     return Group {
       if gallery {
         ScrollView {
@@ -325,8 +361,10 @@ struct Workspace: View {
             }
           }
           // Restoration can move the same selected ID across sections during an AppKit selection callback.
-          // Only Trash needs a separate list. Keep the table alive between ordinary folders.
-        }.id(scope == .trash).listStyle(.inset)
+          // Isolate search and Trash transitions, but keep the same table for folder changes.
+        }.id(ListIdentity(trash: scope == .trash, searching: searchRequest != nil)).listStyle(
+          .inset
+        )
         .contextMenu(forSelectionType: UUID.self) { ids in
           if let id = ids.first, let note = db.notes.first(where: { $0.id == id }) { actions(note) }
         }.onDeleteCommand {
@@ -334,7 +372,11 @@ struct Workspace: View {
         }
       }
     }.overlay {
-      if notes.isEmpty { Text(query.isEmpty ? "메모 없음" : "검색 결과 없음").foregroundStyle(.secondary) }
+      if let request = searchRequest, completedSearch?.query != request.query {
+        ProgressView().controlSize(.small)
+      } else if notes.isEmpty {
+        Text(query.isEmpty ? "메모 없음" : "검색 결과 없음").foregroundStyle(.secondary)
+      }
     }
     .safeAreaInset(edge: .bottom) {
       Text("메모 \(notes.count)개").font(.caption).foregroundStyle(.secondary).padding(6)
@@ -360,6 +402,9 @@ struct Workspace: View {
       folder: scope == .all || !query.isEmpty
         ? (db.folders.first { $0.id == n.folder }?.name ?? "") : nil,
       index: store.listings)
+      .task(id: n.id) {
+        if n.canEdit && n.id != selection { await controller.cache.warm(n.body) }
+      }
   }
 }
 

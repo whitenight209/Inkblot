@@ -9,10 +9,11 @@ struct Block: Identifiable {
   static func parse(_ body: String) -> [Block] {
     parseLines(body.components(separatedBy: "\n"))
   }
-  static func parseLines(_ lines: [String]) -> [Block] {
+  static func parseLines(_ lines: [String], cancellable: Bool = false) -> [Block] {
     var result = [Block]()
     var i = 0
     while i < lines.count {
+      if cancellable && Task.isCancelled { return [] }
       let start = i
       let line = lines[i]
       i += 1
@@ -67,11 +68,39 @@ struct Preview: View {
   @Binding var text: String
   let size: CGFloat
   let locked: Bool
+  @State private var prepared: PreparedPreview?
+  var body: some View {
+    let source = text
+    Group {
+      if let prepared {
+        PreviewContent(text: $text, size: size, locked: locked, prepared: prepared)
+          .disabled(!prepared.source.utf8.elementsEqual(source.utf8))
+      } else {
+        ProgressView("미리보기 준비 중…").frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .task(id: DocumentVersion(source: source)) {
+      if prepared != nil && !locked {
+        do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
+      }
+      guard let result = await DocumentWork.run({ PreparedPreview(source) }),
+        !Task.isCancelled, text.utf8.elementsEqual(source.utf8)
+      else { return }
+      prepared = result
+    }
+  }
+}
+
+private struct PreviewContent: View {
+  @Binding var text: String
+  let size: CGFloat
+  let locked: Bool
+  let prepared: PreparedPreview
   @State private var editing: Block?
   var body: some View {
     ScrollViewReader { proxy in
-      let blocks = Block.parse(text)
-      let outline = OutlineEntry.entries(blocks)
+      let blocks = prepared.blocks
+      let outline = prepared.outline
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
           ForEach(blocks) { block in
