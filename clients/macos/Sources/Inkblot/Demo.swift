@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 enum Session {
   static let demo: URL? = {

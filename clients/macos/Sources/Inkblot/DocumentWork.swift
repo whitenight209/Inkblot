@@ -1,7 +1,7 @@
 import Foundation
 
 // Only immutable snapshots cross this boundary. Child work is cancelled when
-// its SwiftUI task disappears or a new request replaces it.
+// its view disappears or a new request replaces it.
 enum DocumentWork {
   static func run<T: Sendable>(
     priority: TaskPriority = .userInitiated, _ job: @escaping @Sendable () -> T

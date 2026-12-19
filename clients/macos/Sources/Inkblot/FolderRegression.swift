@@ -1,5 +1,5 @@
 #if DEBUG
-  import SwiftUI
+  import AppKit
   extension Workspace {
     static func folderFixture() -> Library {
       var sample = Library()
@@ -45,7 +45,7 @@
         NSLog("Slow %@ fast %@", slow.title, fast.title)
         let start = ProcessInfo.processInfo.systemUptime
         weak var slowPanel: OpeningIndicator?
-        OpeningIndicator.onDisplay = { panel in
+        OpeningIndicator.onDisplay = { [self] panel in
           if table.selectedRow == 2 && selection == slow.id {
             slowPanel = panel
             NSLog(
@@ -131,14 +131,14 @@
           else { exit(163) }
           var paint: Double?
           let start = ProcessInfo.processInfo.systemUptime
-          nativeRow.selectionDrawn = {
+          nativeRow.selectionDrawn = { [self] in
             if paint == nil {
               guard selection != target.id, table.selectedRow == row else { exit(164) }
               paint = ProcessInfo.processInfo.systemUptime - start
             }
           }
           var progress: Double?
-          OpeningIndicator.onDisplay = { panel in
+          OpeningIndicator.onDisplay = { [self] panel in
             guard table.selectedRow == row, selection == target.id, panel.window === window,
               panel.visibleAndCentered, panel.visibleRect.width > 200,
               panel.visibleRect.height > 100, let editor = controller.view as? RichView,

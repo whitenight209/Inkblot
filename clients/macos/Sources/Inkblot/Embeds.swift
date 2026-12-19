@@ -1,5 +1,5 @@
 import AVKit
-import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 import WebKit
 
@@ -177,9 +177,9 @@ enum ClipStore {
   }
 }
 
-struct TubePlayer: NSViewRepresentable {
+@MainActor struct TubePlayer {
   let request: URLRequest
-  func makeNSView(context: Context) -> WKWebView {
+  func makeView() -> WKWebView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.mediaTypesRequiringUserActionForPlayback = []
@@ -187,16 +187,15 @@ struct TubePlayer: NSViewRepresentable {
     view.load(request)
     return view
   }
-  func updateNSView(_ view: WKWebView, context: Context) {}
   static func dismantleNSView(_ view: WKWebView, coordinator: ()) {
     view.stopLoading()
     view.pauseAllMediaPlayback()
   }
 }
 
-struct InlinePlayer: NSViewRepresentable {
+@MainActor struct InlinePlayer {
   let url: URL
-  func makeNSView(context: Context) -> AVPlayerView {
+  func makeView() -> AVPlayerView {
     let view = AVPlayerView()
     view.controlsStyle = .inline
     view.showsFullScreenToggleButton = true
@@ -204,100 +203,9 @@ struct InlinePlayer: NSViewRepresentable {
     view.player?.play()
     return view
   }
-  func updateNSView(_ view: AVPlayerView, context: Context) {}
   static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
     view.player?.pause()
     view.player = nil
-  }
-}
-
-final class Playback: ObservableObject { @Published var playing = false }
-struct EmbedCard: View {
-  let item: Embed
-  var edit: (() -> Void)?
-  var outline: [OutlineEntry] = []
-  var jump: ((Int) -> Void)?
-  var disclose: ((Bool) -> Void)?
-  @ObservedObject var playback = Playback()
-  @State private var poster: CGImage?
-  var body: some View {
-    if item.kind.extra {
-      ExtraCard(item: item, edit: edit, outline: outline, jump: jump, disclose: disclose)
-    } else {
-      mediaBody
-    }
-  }
-  private var mediaBody: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 7) {
-        Image(systemName: item.kind.symbol).foregroundStyle(
-          item.kind == .youtube ? Color.red : .accentColor)
-        if let url = Embed.web(item.address) {
-          Button {
-            NSWorkspace.shared.open(url)
-          } label: {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(item.title.isEmpty ? item.address : item.title).fontWeight(.semibold)
-              Text(url.host ?? "").font(.caption).foregroundStyle(.secondary)
-            }.lineLimit(1)
-            Image(systemName: "arrow.up.right")
-          }.buttonStyle(.plain).help(item.address)
-        } else {
-          Text(item.title).fontWeight(.semibold).lineLimit(1)
-        }
-        Spacer()
-        if playback.playing { Button("닫기") { playback.playing = false }.controlSize(.small) }
-        if let edit {
-          Button("편집", systemImage: "pencil", action: edit).labelStyle(.iconOnly).help("편집 또는 제거")
-        }
-      }.padding(.horizontal, 12).frame(height: item.kind == .link ? 62 : 42)
-      if let grid = item.grid {
-        ScrollView([.horizontal, .vertical]) { GridCanvas(grid: grid).padding(.horizontal, 6) }
-      } else if item.kind != .link {
-        ZStack {
-          Color.black
-          if playback.playing {
-            if item.kind == .youtube, let request = item.playerRequest {
-              TubePlayer(request: request)
-            } else if let url = ClipStore.resolve(item.address, in: ClipStore.folder) {
-              InlinePlayer(url: url)
-            } else {
-              Text("동영상 파일을 찾지 못했습니다.").foregroundStyle(.white)
-            }
-          } else {
-            if let poster {
-              GeometryReader { geo in
-                Image(decorative: poster, scale: 1).resizable().scaledToFit().frame(
-                  width: geo.size.width, height: geo.size.height
-                ).opacity(0.7)
-              }
-            }
-            Button {
-              playback.playing = true
-            } label: {
-              VStack(spacing: 8) {
-                Image(systemName: "play.circle.fill").font(.system(size: 46))
-                Text(item.kind == .youtube ? "YouTube 재생" : "동영상 재생")
-              }.foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-          }
-        }
-      }
-    }.frame(maxWidth: .infinity).frame(height: item.height - 2).background(.background)
-      .clipShape(RoundedRectangle(cornerRadius: 10)).overlay(
-        RoundedRectangle(cornerRadius: 10).stroke(.quaternary)
-      )
-      .task(id: item.address) {
-        guard item.kind == .video, let url = ClipStore.resolve(item.address, in: ClipStore.folder),
-          url.isFileURL
-        else { return }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 800, height: 450)
-        poster = try? await generator.image(at: .zero).image
-      }
-      .onDisappear { playback.playing = false }
   }
 }
 
@@ -308,120 +216,299 @@ struct EmbedRequest: Identifiable {
   var plan: PagePlan?
   var save: (Embed?) -> Void
 }
-struct EmbedPanel: View {
+final class EmbedPanel: FormPanel {
   let request: EmbedRequest
-  @State var draft: Embed
-  // Code has no sibling preview. Keep keystrokes local to the sheet until
-  // Apply, avoiding a SwiftUI rebuild of the whole panel for every key.
-  private final class CodeBuffer { var value: String? }
-  @State private var codeBuffer = CodeBuffer()
-  var pages: [Note] = []
-  var createPage: ((String) throws -> Void)?
-  @State private var newPage = false
-  @State private var pageName = ""
-  @State private var picked: URL?
-  @State private var problem = ""
-  @State private var busy = false
-  @Environment(\.dismiss) var dismiss
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Label(draft.kind.rawValue, systemImage: draft.kind.symbol).font(.title2.bold())
-      if draft.kind.extra {
-        if draft.kind == .page && !request.existing {
-          Picker("페이지", selection: $newPage) {
-            Text("기존 메모 연결").tag(false)
-            Text("새 메모 만들기").tag(true)
-          }.pickerStyle(.segmented)
-        }
-        if newPage {
-          TextField("새 메모 제목", text: $pageName)
-          Text("현재 폴더에 초안을 만들고 본문에 연결합니다. 실행 취소는 링크만 제거합니다.").font(.caption).foregroundStyle(
-            .secondary)
-        } else {
-          ExtraFields(
-            item: $draft, picked: $picked, pages: pages,
-            code: Binding(get: { codeBuffer.value ?? draft.detail }, set: { codeBuffer.value = $0 })
-          )
-        }
-      } else if draft.kind == .grid {
-        GridControls(grid: Binding(get: { draft.grid ?? ComplexGrid() }, set: { draft.grid = $0 }))
-      } else {
-        TextField("표시할 제목", text: $draft.title)
-        if draft.kind == .video {
-          HStack {
-            Button("동영상 선택…") {
-              let panel = NSOpenPanel()
-              panel.allowedContentTypes = [
-                .mpeg4Movie, .quickTimeMovie, .init(filenameExtension: "m4v")!,
-              ]
-              if panel.runModal() == .OK, let url = panel.url {
-                picked = url
-                if draft.title.isEmpty { draft.title = url.lastPathComponent }
-              }
-            }
-            Text(picked?.lastPathComponent ?? "MP4 · MOV · M4V").lineLimit(1)
-            if picked != nil { Button("선택 해제") { picked = nil } }
-          }
-        }
-        if picked == nil {
-          TextField(draft.kind == .video ? "직접 재생 가능한 동영상 URL" : "https://", text: $draft.address)
+  var draft: Embed
+  let pages: [Note]
+  let createPage: (String) throws -> Void
+  var picked: URL?
+  let name = NSTextField()
+  let address = NSTextField()
+  let fileLabel = NSTextField(labelWithString: "")
+  let pageName = NSTextField()
+  let pagePicker = Choice([])
+  let extra = NSView()
+  var newPage = false
+  var coordinator: BlockInput.Coordinator?
+  var grid: GridCanvas?
+  let cellInput = NSTextField()
+  let across = Choice([]), down = Choice([]), columnWidth = Choice([])
+  var r = 0, c = 0
+  init(
+    request: EmbedRequest, draft: Embed, pages: [Note],
+    createPage: @escaping (String) throws -> Void
+  ) {
+    self.request = request
+    self.draft = draft
+    self.pages = pages
+    self.createPage = createPage
+    super.init(draft.kind.rawValue, draft.kind == .grid ? 670 : 475)
+    let kind = draft.kind
+    name.stringValue = draft.title
+    name.placeholderString = kind == .status ? "추가 설명 (선택)" : "표시할 제목"
+    address.stringValue = draft.address
+    address.placeholderString = kind == .video ? "직접 재생 가능한 동영상 URL" : "https://"
+    if ![.code, .divider, .toc, .page, .grid].contains(kind) {
+      add(name)
+      initialFirstResponder = name
+    }
+    func options(_ values: [String]) {
+      let choice = Choice(values, values.firstIndex(of: draft.option) ?? 0)
+      choice.change = { [weak self] i in
+        self?.draft.option = values[i]
+        if kind == .code {
+          self?.coordinator?.language = values[i]
+          self?.coordinator?.refresh()
         }
       }
-      if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
-      HStack {
-        if request.existing {
-          Button("본문에서 제거", role: .destructive) {
+      add(choice)
+    }
+    switch kind {
+    case .grid: buildGrid()
+    case .code: options(Embed.languages)
+    case .callout: options(Embed.tones)
+    case .status: options(Embed.stages)
+    case .decision: options(["제안", "채택", "기각", "보류"])
+    case .page:
+      if !request.existing {
+        let type = Choice(["기존 메모 연결", "새 메모 만들기"])
+        type.change = { [weak self] i in self?.choosePage(i == 1) }
+        add(type)
+      }
+      pagePicker.addItem(withTitle: "메모 선택")
+      for note in pages {
+        pagePicker.addItem(withTitle: note.title + " · " + note.id.uuidString.prefix(8))
+      }
+      pagePicker.selectItem(at: (pages.firstIndex { $0.id.uuidString == draft.address } ?? -1) + 1)
+      pagePicker.change = { [weak self] i in
+        self?.draft.address = i > 0 ? pages[i - 1].id.uuidString : ""
+        self?.draft.title = i > 0 ? pages[i - 1].title : ""
+      }
+      add(pagePicker)
+      pageName.placeholderString = "새 메모 제목"
+      pageName.frame = pagePicker.frame
+      pageName.isHidden = true
+      canvas.addSubview(pageName)
+      if !request.existing { hint("새 메모는 현재 폴더에 초안으로 만듭니다. 실행 취소는 링크만 제거합니다.") }
+    case .date:
+      let date = NSDatePicker()
+      date.datePickerElements = .yearMonthDay
+      date.dateValue = Embed.calendarDate(draft.option) ?? Date()
+      date.target = self
+      date.action = #selector(pickDate(_:))
+      add(date)
+    case .file, .image, .video:
+      fileLabel.stringValue = kind == .video ? "MP4 · MOV · M4V" : draft.option
+      fileLabel.lineBreakMode = .byTruncatingMiddle
+      row([
+        ClickButton("파일 선택…") { [weak self] in self?.pickFile() }, fileLabel,
+        ClickButton("선택 해제") { [weak self] in self?.clearFile() },
+      ])
+      if kind == .video { add(address) }
+    case .youtube, .link: add(address)
+    case .diagram:
+      hint(
+        "한 줄에 A -> B -> C 또는 A → B. 첫 줄이 flowchart LR이면 A -->|예| B 도 지원합니다. 도형·스타일·다른 Mermaid 문법은 지원하지 않습니다."
+      )
+    case .math:
+      hint(#"한 줄 수식 · 중첩 분수/근호, 첨자, 일부 기호. 예) \frac{a}{b} · \sqrt{x} · \pi. 미지원 수식은 원문으로 저장합니다."#)
+    case .toc: hint("문서의 제목 1~6을 자동으로 모아 표시합니다.")
+    case .divider: hint("가로 구분선")
+    default: break
+    }
+    if [.code, .callout, .toggle, .decision, .math, .diagram].contains(kind) {
+      let input = BlockInput(
+        text: ValueLink(
+          get: { [weak self] in self?.draft.detail ?? "" },
+          set: { [weak self] value in
+            self?.draft.detail = value
+            self?.updateExample()
+          }), language: kind == .code ? draft.option : "text")
+      let delegate = input.makeCoordinator()
+      coordinator = delegate
+      let editor = input.makeView(delegate)
+      editor.borderType = .bezelBorder
+      add(editor, 190)
+      initialFirstResponder = editor.documentView
+      if [.diagram, .math].contains(kind) {
+        add(extra, 115)
+        updateExample()
+      }
+    }
+    accept.title = request.existing ? "적용" : "삽입"
+    accept.handler = { [weak self] in self?.submit() }
+    finish(
+      request.existing
+        ? [
+          ClickButton("본문에서 제거") { [weak self] in
             request.save(nil)
-            dismiss()
+            self?.dismiss()
           }
-        }
-        Spacer()
-        if busy { ProgressView().controlSize(.small) }
-        Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
-        Button(newPage ? "만들고 연결" : (request.existing ? "적용" : "삽입")) { submit() }.keyboardShortcut(
-          .defaultAction)
-      }
-    }.padding(22).frame(width: draft.kind == .grid ? 720 : (draft.kind.extra ? 510 : 465)).disabled(
-      busy
-    )
-    .interactiveDismissDisabled()
+        ] : [])
     #if DEBUG
-      .onReceive(NotificationCenter.default.publisher(for: Notification.Name("RegressionApply"))) {
-        _ in
-        if Session.demo != nil && CommandLine.arguments.contains("--regression") { submit() }
-      }
-      .task {
-        if draft.kind == .page, let name = PageFixture.input {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(applyFixture), name: Notification.Name("RegressionApply"),
+        object: nil)
+      Task { [weak self] in
+        try? await Task.sleep(for: .milliseconds(340))
+        guard let self, sheetParent != nil else { return }
+        if kind == .page, let name = PageFixture.input {
           PageFixture.input = nil
-          newPage = true
-          pageName = name
-          try? await Task.sleep(for: .milliseconds(350))
+          choosePage(true)
+          pageName.stringValue = name
           if PageFixture.cancel { dismiss() } else { submit() }
-          return
+        } else if let fixture = SlashFixture.next, fixture.0.kind == kind {
+          SlashFixture.next = nil
+          self.draft = fixture.0
+          picked = fixture.1
+          submit(readFields: false)
         }
-        guard let fixture = SlashFixture.next, fixture.0.kind == draft.kind else { return }
-        try? await Task.sleep(for: .milliseconds(320))
-        guard !Task.isCancelled else { return }
-        SlashFixture.next = nil
-        draft = fixture.0
-        picked = fixture.1
-        submit()
       }
     #endif
   }
-  func submit() {
+  #if DEBUG
+    @objc func applyFixture() {
+      if sheetParent != nil && Session.demo != nil && CommandLine.arguments.contains("--regression")
+      {
+        submit()
+      }
+    }
+  #endif
+  @objc func pickDate(_ sender: NSDatePicker) { draft.option = Embed.dateString(sender.dateValue) }
+  func choosePage(_ value: Bool) {
+    newPage = value
+    pagePicker.isHidden = value
+    pageName.isHidden = !value
+    accept.title = value ? "만들고 연결" : "삽입"
+    makeFirstResponder(value ? pageName : pagePicker)
+  }
+  func pickFile() {
+    let p = NSOpenPanel()
+    if draft.kind == .image { p.allowedContentTypes = [.image] }
+    if draft.kind == .video {
+      p.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .init(filenameExtension: "m4v")!]
+    }
+    guard p.runModal() == .OK, let url = p.url else { return }
+    picked = url
+    fileLabel.stringValue = url.lastPathComponent
+    address.isEnabled = false
+    if draft.kind != .video { draft.option = url.lastPathComponent }
+    if draft.kind != .video || name.stringValue.isEmpty { name.stringValue = url.lastPathComponent }
+  }
+  func clearFile() {
+    picked = nil
+    fileLabel.stringValue = request.item.option
+    draft.option = request.item.option
+    address.isEnabled = true
+    name.stringValue = request.item.title
+  }
+  func updateExample() {
+    extra.subviews.forEach { $0.removeFromSuperview() }
+    if draft.kind == .math { extra.fill(Formula.view(draft.detail).scroller()) }
+    if draft.kind == .diagram {
+      if let edges = FlowEdge.parse(draft.detail), edges.count <= 100 {
+        extra.fill(FlowDiagram(graph: FlowLayout(edges)).scroller())
+      } else {
+        extra.fill(NSTextField(wrappingLabelWithString: "지원하지 않는 경로입니다. 미리보기는 최대 100개 연결입니다."))
+      }
+    }
+  }
+  func buildGrid() {
+    let grid = GridCanvas(draft.grid ?? ComplexGrid())
+    self.grid = grid
+    let header = ClickButton("제목 행") {}
+    header.setButtonType(.switch)
+    header.state = grid.grid.header ? .on : .off
+    header.handler = { [weak header] in grid.grid.header = header?.state == .on }
+    var tools = [NSView]()
+    for (name, row, add) in [
+      ("행 추가", true, true), ("열 추가", false, true), ("행 삭제", true, false), ("열 삭제", false, false),
+    ] {
+      tools.append(
+        ClickButton(name) { [weak self] in
+          guard let self else { return }
+          syncCell()
+          let i = row ? r : c
+          if add {
+            guard row ? grid.grid.cells.count < 100 : grid.grid.widths.count < 24 else { return }
+            grid.grid.add(row: row, at: i + 1)
+          } else {
+            grid.grid.remove(row: row, at: i)
+          }
+          choose(add ? r : 0, add ? c : 0)
+        })
+    }
+    row(tools + [header])
+    add(grid.scroller(), 208)
+    grid.select = { [weak self] r, c in
+      self?.syncCell()
+      self?.choose(r, c)
+    }
+    cellInput.placeholderString = "선택한 셀의 내용"
+    add(cellInput, 48)
+    cellInput.cell?.wraps = true
+    cellInput.cell?.isScrollable = false
+    columnWidth.change = { [weak self] i in if let self { grid.grid.widths[c] = 80 + 10 * i } }
+    row([
+      columnWidth, across, down, ClickButton("병합") { [weak self] in self?.merge(false) },
+      ClickButton("분할") { [weak self] in self?.merge(true) },
+    ])
+    choose(0, 0)
+    hint("셀 선택 후 내용을 편집하세요. 병합으로 가린 셀은 분할하면 다시 나타납니다.")
+  }
+  func syncCell() { grid?.grid.cells[r][c] = cellInput.stringValue }
+  func choose(_ row: Int, _ col: Int) {
+    guard let grid else { return }
+    let span = grid.grid.span(row, col)
+    grid.selected = span
+    r = span.row
+    c = span.col
+    cellInput.stringValue = grid.grid.cells[r][c]
+    columnWidth.removeAllItems()
+    columnWidth.addItems(
+      withTitles: stride(from: 80, through: 400, by: 10).map { "열 너비 " + String($0) })
+    columnWidth.selectItem(at: (grid.grid.widths[c] - 80) / 10)
+    across.removeAllItems()
+    across.addItems(withTitles: (1...(grid.grid.widths.count - c)).map { "가로 " + String($0) })
+    across.selectItem(at: span.across - 1)
+    down.removeAllItems()
+    down.addItems(withTitles: (1...(grid.grid.cells.count - r)).map { "세로 " + String($0) })
+    down.selectItem(at: span.down - 1)
+    problem = ""
+  }
+  func merge(_ split: Bool) {
+    syncCell()
+    if grid?.grid.merge(
+      .init(
+        row: r, col: c, down: split ? 1 : down.indexOfSelectedItem + 1,
+        across: split ? 1 : across.indexOfSelectedItem + 1)) == true
+    {
+      choose(r, c)
+    } else {
+      problem = "다른 병합 셀과 겹칩니다. 먼저 분할하세요."
+    }
+  }
+  func submit(readFields: Bool = true) {
+    guard !busy else { return }
+    makeFirstResponder(nil)
+    if readFields {
+      if name.superview != nil { draft.title = name.stringValue }
+      if address.superview != nil { draft.address = address.stringValue }
+      if let grid {
+        syncCell()
+        draft.grid = grid.grid
+      }
+    }
     busy = true
-    Task {
+    Task { [self] in
       defer { busy = false }
       do {
         if newPage {
-          guard let createPage else { throw PageFailure.stale }
-          try createPage(pageName)
+          try createPage(pageName.stringValue)
           dismiss()
           return
         }
         if draft.kind.extra {
-          if draft.kind == .code, let value = codeBuffer.value { draft.detail = value }
           if let picked {
             draft.address = try AssetLibrary.add(picked, image: draft.kind == .image)
           }

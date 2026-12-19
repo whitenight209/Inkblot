@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 @MainActor extension RichDocument {
   func display(_ size: CGFloat, expanded: Set<Int> = [], only line: Int? = nil)
@@ -118,7 +117,7 @@ import SwiftUI
     return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
   }
   var presentEmbed: ((EmbedRequest) -> Void)?
-  var cards: [Int: NSHostingView<EmbedCard>] = [:]
+  var cards: [Int: CardView] = [:]
   var lastOutline: [OutlineEntry] = []
   private var expandedRows = Set<Int>()
   var cardSources: [Int: String] = [:]
@@ -254,7 +253,7 @@ import SwiftUI
     indicator = nil
   }
 
-  // SwiftUI creates a separate editor for each note. Keep the view mounted
+  // NoteDetail creates a separate editor for each note. Keep the view mounted
   // for focus, but never let a placeholder become an editable empty note.
   func open(_ source: String, size: CGFloat, controller: TextController) {
     openingSize = size
@@ -651,13 +650,13 @@ private final class EditorScroll: NSScrollView {
   }
 }
 
-struct RichEditor: NSViewRepresentable {
-  @Binding var text: String
+@MainActor struct RichEditor {
+  @ValueLink var text: String
   let controller: TextController
   let size: CGFloat
   let table: (Block) -> Void
   let unsupported: () -> Void
-  func makeNSView(context: Context) -> NSScrollView {
+  func makeScroll() -> NSScrollView {
     let scroll = EditorScroll()
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
@@ -674,7 +673,7 @@ struct RichEditor: NSViewRepresentable {
     scroll.documentView = v
     return scroll
   }
-  func updateNSView(_ scroll: NSScrollView, context: Context) {
+  func updateNSView(_ scroll: NSScrollView) {
     let v = scroll.documentView as! RichView
     v.changed = { text = $0 }
     v.openTable = table
@@ -705,7 +704,7 @@ extension RichView {
     }
     for i in indices where cards[i] == nil {
       guard let item = document.rows[i].embed else { continue }
-      let host = NSHostingView(
+      let host = CardView(
         rootView: EmbedCard(
           item: item, edit: { [weak self] in self?.editBlock(i, item: item) }, outline: outline,
           jump: { [weak self] line in
@@ -724,7 +723,6 @@ extension RichView {
             if expanded { expandedRows.insert(i) } else { expandedRows.remove(i) }
             if !hasMarkedText() { render(selectedRange()) }
           }))
-      host.sizingOptions = []
       cards[i] = host
       cardSources[i] = document.rows[i].source
       addSubview(host)

@@ -1,12 +1,12 @@
-import SwiftUI
+import AppKit
 
-struct NativeNoteList: NSViewRepresentable {
-  let workspace: Workspace
+@MainActor struct NativeNoteList {
+  unowned let workspace: Workspace
   let sections: [NoteListIndex.Section]
   let showFolder: Bool
   let reveal: (UUID) -> Void
 
-  func makeNSView(context: Context) -> NSScrollView {
+  static func makeScroll() -> NSScrollView {
     let scroll = NSScrollView()
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
@@ -29,12 +29,6 @@ struct NativeNoteList: NSViewRepresentable {
     table.dataSource = table
     scroll.documentView = table
     return scroll
-  }
-  func updateNSView(_ scroll: NSScrollView, context: Context) {
-    (scroll.documentView as? NotesTable)?.update(self)
-  }
-  static func dismantleNSView(_ scroll: NSScrollView, coordinator: ()) {
-    (scroll.documentView as? NotesTable)?.disconnect()
   }
 }
 
@@ -177,7 +171,7 @@ struct NativeNoteList: NSViewRepresentable {
     else { return }
     pending = id
     let origin = workspace.selection
-    // Paint only the native table before SwiftUI starts the detail transition.
+    // Paint only the native table before starting the detail transition.
     if let item = rowView(atRow: selectedRow, makeIfNecessary: false), item.isSelected {
       item.needsDisplay = true
       item.displayIfNeeded()
@@ -207,6 +201,10 @@ struct NativeNoteList: NSViewRepresentable {
       return nil
     }
     let menu = NSMenu()
+    Self.populate(menu, n, w)
+    return menu
+  }
+  static func populate(_ menu: NSMenu, _ n: Note, _ w: Workspace) {
     menu.autoenablesItems = false
     func item(_ title: String, _ action: @escaping () -> Void) {
       menu.addItem(NoteMenuItem(title, action))
@@ -232,11 +230,10 @@ struct NativeNoteList: NSViewRepresentable {
     item(Action.portable.rawValue) { w.exporting = n }
     item("Markdown 내보내기…") { w.export(n) }
     item(n.deleted == nil ? "메모 삭제" : "영구 삭제…") { w.delete(n) }
-    return menu
   }
 }
 
-private final class NoteMenuItem: NSMenuItem {
+final class NoteMenuItem: NSMenuItem {
   private let run: () -> Void
   init(_ title: String, _ run: @escaping () -> Void) {
     self.run = run

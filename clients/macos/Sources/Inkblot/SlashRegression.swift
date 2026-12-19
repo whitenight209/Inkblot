@@ -1,5 +1,5 @@
 #if DEBUG
-  import SwiftUI
+  import AppKit
   @MainActor enum SlashFixture {
     static var next: (Embed, URL?)?
   }

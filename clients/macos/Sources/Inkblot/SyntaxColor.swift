@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 // Only transient layout attributes are painted. Offscreen content remains plain text.
 enum SyntaxColor {

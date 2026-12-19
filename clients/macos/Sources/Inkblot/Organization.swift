@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 enum Criterion: String, CaseIterable, Codable {
   case pinned = "고정됨"
@@ -113,60 +113,5 @@ extension Library {
       return false
     }
     return true
-  }
-}
-extension Workspace {
-  func folderItem(_ f: Folder) -> some View {
-    HStack(spacing: 4) {
-      if db.folders.contains(where: { $0.parent == f.id }) {
-        Button {
-          if collapsed.contains(f.id) {
-            collapsed.remove(f.id)
-          } else {
-            collapsed.insert(f.id)
-            if case .folder(let id) = scope, db.ancestors(id).contains(where: { $0.id == f.id }) {
-              scope = .folder(f.id)
-            }
-          }
-        } label: {
-          Image(systemName: collapsed.contains(f.id) ? "chevron.right" : "chevron.down").font(
-            .caption
-          ).frame(width: 12, height: 20)
-        }
-        .buttonStyle(.borderless).accessibilityLabel("하위 폴더 펼치기 또는 접기")
-      }
-      Label(f.name, systemImage: "folder")
-    }.padding(.leading, CGFloat(min(db.ancestors(f.id).count, 6)) * 13)
-      .badge(store.listings.count(.folder(f.id))).tag(Scope.folder(f.id)).help(db.path(f))
-      .dropDestination(for: String.self) { values, _ in
-        guard let value = values.first, let id = UUID(uuidString: value),
-          db.notes.contains(where: { $0.id == id })
-        else { return false }
-        move(id, to: f.id)
-        return true
-      }
-  }
-  @ViewBuilder func folderActions(_ f: Folder) -> some View {
-    Button("새로운 하위 폴더…") { folderDialog(parent: f.id) }
-    Button("이름 변경…") { folderDialog(folder: f) }
-    if f.id != db.folders.first?.id {
-      Menu("폴더 이동") {
-        Button("최상위") { store.db.reparent(f.id, to: nil) }
-        ForEach(
-          db.descendantsList().filter { $0.id != f.id && !db.ancestors($0.id).contains(f) }
-        ) { dest in
-          Button(db.path(dest)) {
-            store.db.reparent(f.id, to: dest.id)
-            collapsed.subtract((db.ancestors(dest.id) + [dest]).map(\.id))
-          }
-        }
-      }
-      Button("폴더 삭제…") {
-        if confirm("‘\(f.name)’ 폴더를 삭제하겠습니까?", "메모는 기본 폴더로, 하위 폴더는 한 단계 위로 이동합니다.") {
-          store.db.removeFolder(f.id)
-          scope = .all
-        }
-      }
-    }
   }
 }

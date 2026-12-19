@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 // A label denotes one vertex across all lines, including joins and cycles.
 struct FlowLayout {
@@ -65,9 +65,9 @@ struct FlowLayout {
     size = CGSize(width: max(36, left - gap + 18), height: top + height + 4)
   }
 
-  func arrow(_ edge: FlowEdge) -> Path {
-    guard let a = frames[edge.from], let b = frames[edge.to] else { return Path() }
-    var path = Path()
+  func arrow(_ edge: FlowEdge) -> CGMutablePath {
+    guard let a = frames[edge.from], let b = frames[edge.to] else { return CGMutablePath() }
+    let path = CGMutablePath()
     let start = CGPoint(x: a.maxX, y: a.midY)
     let end = CGPoint(x: b.minX, y: b.midY)
     path.move(to: start)
@@ -78,7 +78,7 @@ struct FlowLayout {
     } else {
       // Route returns and long connections through the gaps outside the node boxes.
       let lane: CGFloat = start.x > end.x ? 6 : 18
-      path.addLines([
+      path.addLines(between: [
         CGPoint(x: start.x + 12, y: start.y), CGPoint(x: start.x + 12, y: lane),
         CGPoint(x: end.x - 12, y: lane), CGPoint(x: end.x - 12, y: end.y), end,
       ])
@@ -90,45 +90,74 @@ struct FlowLayout {
   }
 }
 
-struct FlowDiagram: View {
-  let graph: FlowLayout
-  var body: some View {
-    ZStack(alignment: .topLeading) {
-      Canvas { ctx, _ in
-        for edge in graph.links {
-          ctx.stroke(
-            graph.arrow(edge), with: .color(.primary.opacity(0.65)),
-            style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-        }
-      }
-      ForEach(graph.links.indices, id: \.self) { i in
-        let link = graph.links[i]
-        if !link.label.isEmpty, let a = graph.frames[link.from], let b = graph.frames[link.to] {
-          let adjacent = graph.levels[link.to] == (graph.levels[link.from] ?? 0) + 1
-          Text(verbatim: link.label).font(.caption).lineLimit(1).frame(maxWidth: 76)
-            .background(.background, in: Capsule()).help(link.label)
-            .position(
-              x: (a.maxX + b.minX) / 2,
-              y: adjacent ? (a.midY + b.midY) / 2 : (a.maxX > b.minX ? 6 : 18))
-        }
-      }
-      ForEach(graph.names, id: \.self) { name in
-        if let box = graph.frames[name] {
-          Text(verbatim: name).font(.system(size: 13, weight: .medium)).lineLimit(1).padding(
-            .horizontal, 6
-          )
-          .frame(width: box.width, height: box.height)
-          .background(.background, in: RoundedRectangle(cornerRadius: 7))
-          .overlay(RoundedRectangle(cornerRadius: 7).stroke(.secondary.opacity(0.5)))
-          .help(name)
-          #if DEBUG
-            .background(CardProbe(label: "node-" + name))
-          #endif
-          .position(x: box.midX, y: box.midY)
-        }
-      }
-    }.frame(width: graph.size.width, height: graph.size.height)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(graph.links.map { "\($0.from) → \($0.to)" }.joined(separator: ", "))
+class FlippedView: NSView { override var isFlipped: Bool { true } }
+extension NSView {
+  #if DEBUG
+    func mark(_ role: String) {
+      let marker = CardProbe.Marker(frame: bounds)
+      marker.role = role
+      marker.autoresizingMask = [.width, .height]
+      addSubview(marker)
+    }
+  #endif
+  func scroller() -> NSScrollView {
+    let scroll = NSScrollView()
+    scroll.hasHorizontalScroller = true
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = false
+    scroll.documentView = self
+    return scroll
   }
+}
+final class FlowDiagram: FlippedView {
+  let graph: FlowLayout
+  init(graph: FlowLayout) {
+    self.graph = graph
+    super.init(frame: CGRect(origin: .zero, size: graph.size))
+    func label(_ title: String, _ rect: CGRect, _ node: Bool) {
+      let field = NSTextField(labelWithString: title)
+      field.toolTip = title
+      field.font = .systemFont(ofSize: node ? 13 : 11, weight: .medium)
+      field.lineBreakMode = .byTruncatingTail
+      field.alignment = .center
+      field.frame = rect.insetBy(dx: 4, dy: (rect.height - field.intrinsicContentSize.height) / 2)
+      addSubview(field)
+      #if DEBUG
+        if node { field.mark("node-" + title) }
+      #endif
+    }
+    for name in graph.names { if let rect = graph.frames[name] { label(name, rect, true) } }
+    for e in graph.links where !e.label.isEmpty {
+      guard let a = graph.frames[e.from], let b = graph.frames[e.to] else { continue }
+      let next = graph.levels[e.to] == (graph.levels[e.from] ?? 0) + 1
+      let y = next ? (a.midY + b.midY) / 2 : (a.maxX > b.minX ? 6.0 : 18.0)
+      label(e.label, CGRect(x: (a.maxX + b.minX) / 2 - 38, y: y - 8, width: 76, height: 16), false)
+      if let f = subviews.last as? NSTextField {
+        f.drawsBackground = true
+        f.backgroundColor = .textBackgroundColor
+      }
+    }
+    setAccessibilityLabel(graph.links.map { $0.from + " → " + $0.to }.joined(separator: ", "))
+  }
+  required init?(coder: NSCoder) { nil }
+  override func draw(_ rect: NSRect) {
+    guard let c = NSGraphicsContext.current?.cgContext else { return }
+    c.setStrokeColor(NSColor.secondaryLabelColor.cgColor)
+    c.setLineWidth(1.6)
+    for e in graph.links {
+      c.addPath(graph.arrow(e))
+      c.strokePath()
+    }
+    NSColor.textBackgroundColor.setFill()
+    NSColor.separatorColor.setStroke()
+    for box in graph.frames.values {
+      let path = NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7)
+      path.fill()
+      path.stroke()
+    }
+  }
+}
+extension CGPath {
+  var boundingRect: CGRect { boundingBoxOfPath }
 }

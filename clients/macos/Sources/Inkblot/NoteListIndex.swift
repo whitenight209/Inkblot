@@ -40,6 +40,7 @@ final class NoteListIndex {
   private var day: DateInterval?
   private var zone: TimeZone?
   private(set) var tags = [String]()
+  private var tagCounts = [String: Int]()
   private var stale = true
   private var previews = [UUID: [String]]()
   func lines(for note: Note) -> [String] {
@@ -58,7 +59,7 @@ final class NoteListIndex {
     guard stale || !sameDay else { return }
     let reuse = sameDay && rules == db.smart
     var fresh = [UUID: Membership]()
-    var activeTags = Set<String>()
+    tagCounts.removeAll(keepingCapacity: true)
     byID.removeAll(keepingCapacity: true)
     groups.removeAll(keepingCapacity: true)
     grouped = nil
@@ -81,14 +82,14 @@ final class NoteListIndex {
       groups[.all, default: []].append(note)
       groups[.folder(note.folder), default: []].append(note)
       for id in entry.smart { groups[.smart(id), default: []].append(note) }
-      activeTags.formUnion(entry.tags)
+      for tag in entry.tags { tagCounts[tag, default: 0] += 1 }
     }
     previews = previews.filter { key, _ in
       guard let current = fresh[key], let previous = membership[key] else { return false }
       return current.note.body == previous.note.body
     }
     membership = fresh
-    tags = activeTags.sorted()
+    tags = tagCounts.keys.sorted()
     rules = db.smart
     day = calendar.dateInterval(of: .day, for: now)
     zone = calendar.timeZone
@@ -96,7 +97,7 @@ final class NoteListIndex {
   }
 
   func count(_ scope: Scope) -> Int {
-    if case .tag(let tag) = scope { return membership.values.count { $0.tags.contains(tag) } }
+    if case .tag(let tag) = scope { return tagCounts[tag] ?? 0 }
     return groups[scope]?.count ?? 0
   }
 

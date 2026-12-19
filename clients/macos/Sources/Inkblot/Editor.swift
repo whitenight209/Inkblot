@@ -1,5 +1,5 @@
 import AppKit
-import SwiftUI
+import Combine
 
 enum Style: String, CaseIterable {
   case underline = "밑줄"
@@ -119,12 +119,12 @@ class SourceTextView: NSTextView {
     if wasMarked { didChangeText() }
   }
 }
-struct Editor: NSViewRepresentable {
-  @Binding var text: String
+@MainActor struct Editor {
+  @ValueLink var text: String
   let controller: TextController
   let size: CGFloat
   func makeCoordinator() -> Coordinator { Coordinator(self) }
-  func makeNSView(context: Context) -> NSScrollView {
+  func makeScroll(coordinator: Coordinator) -> NSScrollView {
     let scroll = BlockTextView.scrollableTextView()
     let v = scroll.documentView as! NSTextView
     v.isRichText = false
@@ -135,25 +135,25 @@ struct Editor: NSViewRepresentable {
     v.isAutomaticTextReplacementEnabled = false
     v.isAutomaticSpellingCorrectionEnabled = false
     v.textContainerInset = NSSize(width: 21, height: 10)
-    v.delegate = context.coordinator
+    v.delegate = coordinator
     v.string = text
-    context.coordinator.paint(v)
+    coordinator.paint(v)
     controller.view = v
     return scroll
   }
-  func updateNSView(_ scroll: NSScrollView, context: Context) {
+  func updateNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
     let v = scroll.documentView as! NSTextView
-    let changed = context.coordinator.parent.size != size
-    context.coordinator.parent = self
+    let changed = coordinator.parent.size != size
+    coordinator.parent = self
     guard !v.hasMarkedText() else { return }
     if !v.string.utf8.elementsEqual(text.utf8) {
       (v as? BlockTextView)?.resetHistory()
       let r = v.selectedRange()
       v.string = text
       v.setSelectedRange(NSRange(location: min(r.location, text.utf16.count), length: 0))
-      context.coordinator.paint(v)
+      coordinator.paint(v)
     } else if changed {
-      context.coordinator.paint(v)
+      coordinator.paint(v)
     }
   }
   @MainActor class Coordinator: NSObject, NSTextViewDelegate {

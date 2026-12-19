@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 struct PortableMarkdown {
   enum Flavor: String, CaseIterable {
@@ -182,51 +182,51 @@ struct PortableMarkdown {
   }
 }
 
-struct ExportSheet: View {
+final class ExportSheet: FormPanel {
   let note: Note
-  @State private var flavor = PortableMarkdown.Flavor.gfm
-  @State private var include = false
-  @State private var error = ""
-  @Environment(\.dismiss) private var dismiss
-  var body: some View {
-    let plan = PortableMarkdown(note: note, flavor: flavor, include: include)
-    VStack(alignment: .leading, spacing: 12) {
-      Text("호환 Markdown 내보내기").font(.title2.bold())
-      Text(note.title).lineLimit(1)
-      Picker("형식", selection: $flavor) {
-        ForEach(PortableMarkdown.Flavor.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-      }.pickerStyle(.segmented)
-      Toggle("첨부와 본문 파일을 assets 폴더에 복사", isOn: $include)
-      Text("새 폴더에 note.md를 만듭니다. 원본은 유지하며 게시 상태·폴더·고정 정보는 제외합니다.").font(.callout)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 7) {
-          ForEach(plan.losses, id: \.self) { Text("• " + $0) }
-          ForEach(plan.resources.indices, id: \.self) { i in
-            Text(plan.resources[i].label + " → " + plan.resources[i].path).font(.caption)
-          }
-          Divider()
-          Text(verbatim: plan.output).font(.system(.body, design: .monospaced)).textSelection(
-            .enabled)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-      }.frame(height: 270).padding(10).background(
-        .background, in: RoundedRectangle(cornerRadius: 8))
-      if !error.isEmpty { Text(error).foregroundStyle(.red) }
-      HStack {
-        Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
-        Button("저장할 폴더 선택…") {
-          let p = NSOpenPanel()
-          p.canChooseFiles = false
-          p.canChooseDirectories = true
-          p.canCreateDirectories = true
-          guard p.runModal() == .OK, let url = p.url else { return }
-          do {
-            let dest = try plan.write(in: url)
-            dismiss()
-            NSWorkspace.shared.activateFileViewerSelecting([dest])
-          } catch { self.error = error.localizedDescription }
-        }.keyboardShortcut(.defaultAction)
-      }
-    }.padding(20).frame(width: 548)
+  let flavor = Choice(PortableMarkdown.Flavor.allCases.map { $0.rawValue }, 1)
+  let include = ClickButton("첨부와 본문 파일을 assets 폴더에 복사") {}
+  let preview = NSTextView.scrollableTextView()
+  var plan: PortableMarkdown?
+  init(note: Note) {
+    self.note = note
+    super.init("호환 Markdown 내보내기", 510)
+    add(NSTextField(labelWithString: note.title))
+    include.setButtonType(.switch)
+    flavor.change = { [weak self] _ in self?.refresh() }
+    include.handler = { [weak self] in self?.refresh() }
+    add(flavor)
+    add(include)
+    hint("새 폴더에 note.md를 만듭니다. 원본은 유지하며 게시 상태·폴더·고정 정보는 제외합니다.")
+    add(preview, 270)
+    accept.title = "저장할 폴더 선택…"
+    accept.handler = { [weak self] in self?.savePlan() }
+    finish()
+    refresh()
+  }
+  func refresh() {
+    let plan = PortableMarkdown(
+      note: note, flavor: PortableMarkdown.Flavor.allCases[flavor.indexOfSelectedItem],
+      include: include.state == .on)
+    self.plan = plan
+    let v = preview.documentView as! NSTextView
+    v.isEditable = false
+    v.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    v.string =
+      (plan.losses.map { "• " + $0 } + plan.resources.map { $0.label + " → " + $0.path }).joined(
+        separator: "\n") + "\n\n" + plan.output
+    v.scrollToBeginningOfDocument(nil)
+  }
+  func savePlan() {
+    let p = NSOpenPanel()
+    p.canChooseFiles = false
+    p.canChooseDirectories = true
+    p.canCreateDirectories = true
+    guard let plan, p.runModal() == .OK, let url = p.url else { return }
+    do {
+      let dest = try plan.write(in: url)
+      dismiss()
+      NSWorkspace.shared.activateFileViewerSelecting([dest])
+    } catch { problem = error.localizedDescription }
   }
 }

@@ -1,7 +1,52 @@
-import SwiftUI
-import UniformTypeIdentifiers
+import AppKit
+import Combine
 
-@MainActor class Delegate: NSObject, NSApplicationDelegate {
+@main @MainActor final class Delegate: NSObject, NSApplicationDelegate {
+  static let instance = Delegate()
+  static func main() {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = instance
+    app.run()
+  }
+  var workspace: Workspace?
+  private var window: NSWindow!
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1160, height: 740),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.title = Session.demo == nil ? "Inkblot" : "Inkblot · 임시 보관함"
+    window.isReleasedWhenClosed = false
+    window.contentMinSize = NSSize(width: 850, height: 500)
+    window.center()
+    if Session.demo == nil { window.setFrameAutosaveName("InkblotMain") }
+    window.contentView = OpeningIndicator(frame: window.contentView!.bounds)
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    installMenus()
+    Task {
+      let root = Session.demo ?? URL.applicationSupportDirectory.appending(path: "InkblotNative")
+      let loaded = await Store.open(root.appending(path: "Library.json"))
+      Session.seed(loaded)
+      Self.store = loaded
+      guard loaded.loaded else {
+        let text = NSTextField(
+          wrappingLabelWithString: "보관함 오류\n" + loaded.error + "\n" + loaded.url.path)
+        self.window.contentView = text
+        return
+      }
+      let workspace = Workspace(loaded, self.window)
+      self.workspace = workspace
+      workspace.start()
+      Updates.shared.start()
+    }
+  }
+  func applicationDidResignActive(_ notification: Notification) { Self.store?.save() }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    window.makeKeyAndOrderFront(nil)
+    return true
+  }
   static var store: Store?
   func applicationWillTerminate(_ notification: Notification) { Updates.shared.finish() }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -17,73 +62,8 @@ import UniformTypeIdentifiers
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
-@main struct Inkblot: App {
-  @StateObject private var updates = Updates.shared
-  @NSApplicationDelegateAdaptor(Delegate.self) var delegate
-  @State private var store: Store?
-  var body: some Scene {
-    Window("Inkblot", id: "main") {
-      Group {
-        if let store {
-          Workspace(store: store)
-            .onReceive(
-              NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
-            ) { _ in
-              store.save()
-            }
-        } else {
-          ProgressView("메모 불러오는 중…")
-            .task {
-              let root =
-                Session.demo ?? URL.applicationSupportDirectory.appending(path: "InkblotNative")
-              let loaded = await Store.open(root.appending(path: "Library.json"))
-              guard !Task.isCancelled, store == nil else { return }
-              Session.seed(loaded)
-              Delegate.store = loaded
-              store = loaded
-              updates.start()
-            }
-        }
-      }.defaultAppStorage(Session.preferences).frame(minWidth: 850, minHeight: 500)
-    }.defaultSize(width: 1160, height: 740)
-      .commands {
-        CommandGroup(after: .appInfo) {
-          Button(updates.busy ? "업데이트 확인 중…" : updates.status) { updates.check(manual: true) }
-            .disabled(updates.busy || Session.demo != nil)
-          Toggle("자동 다운로드 및 종료 시 설치", isOn: $updates.automatic)
-            .disabled(updates.busy || Session.demo != nil)
-        }
-        CommandGroup(replacing: .newItem) {
-          ForEach(Action.file, id: \.self) { item in item.button }
-        }
-        CommandMenu("포맷") {
-          ForEach(Style.allCases, id: \.self) { style in
-            Button(style.rawValue) { post(style) }.keyboardShortcut(style.shortcut)
-          }
-        }
-        CommandGroup(after: .toolbar) {
-          Button("검색") { post(Action.search) }.keyboardShortcut(
-            "f", modifiers: [.command, .option])
-          Button("Markdown 보기 전환") { post(Action.mode) }.keyboardShortcut(
-            "p", modifiers: [.command, .shift])
-        }
-      }
-  }
-}
 let actionName = Notification.Name("InkblotAction")
 func post(_ object: Any) { NotificationCenter.default.post(name: actionName, object: object) }
-extension Style {
-  var shortcut: KeyboardShortcut? {
-    switch self {
-    case .bold: .init("b")
-    case .italic: .init("i")
-    case .underline: .init("u")
-    case .task: .init("l", modifiers: [.command, .shift])
-    case .table: .init("t", modifiers: [.command, .option])
-    default: nil
-    }
-  }
-}
 enum Action: String {
   case new = "새로운 메모"
   case folder = "새로운 폴더…"
@@ -99,16 +79,6 @@ enum Action: String {
   static let file: [Action] = [
     .new, .folder, .smart, .duplicate, .pin, .attach, .load, .export, .portable, .save,
   ]
-  var shortcut: KeyboardShortcut? {
-    switch self {
-    case .new: .init("n")
-    case .folder: .init("n", modifiers: [.command, .shift])
-    case .duplicate: .init("d")
-    case .save: .init("s")
-    default: nil
-    }
-  }
-  var button: some View { Button(rawValue) { post(self) }.keyboardShortcut(shortcut) }
 }
 enum Mode: String, CaseIterable {
   case rich = "편집"
@@ -116,18 +86,128 @@ enum Mode: String, CaseIterable {
   case split = "나란히"
   case preview = "미리보기"
 }
-struct Workspace: View {
-  @ObservedObject var store: Store
-  @StateObject var controller = TextController()
-  @State private var visibleRows = 80
-  @State var collapsed = Set<UUID>()
-  @State var exporting: Note?
-  @State var media: MediaTarget?
-  @State var scope: Scope? = .all
-  @State var selection: UUID?
-  @State var query = ""
-  @State private var hits: [UUID] = []
-  @State private var completedSearch: SearchRequest?
+
+@MainActor final class Workspace: NSObject {
+  let store: Store
+  let controller = TextController()
+  let window: NSWindow
+  let shell = MainSplit()
+  var subscriptions = Set<AnyCancellable>()
+  var visibleRows = 80 { didSet { if oldValue != visibleRows { invalidate() } } }
+  var collapsed = Set<UUID>() { didSet { invalidate() } }
+  var exporting: Note? { didSet { invalidate() } }
+  var media: MediaTarget? { didSet { invalidate() } }
+  var scope: Scope? = .all {
+    didSet {
+      if scope != oldValue {
+        visibleRows = 80
+        query = ""
+        if case .folder(let id) = scope { collapsed.subtract(db.ancestors(id).map { $0.id }) }
+        invalidate()
+      }
+    }
+  }
+  var selection: UUID? {
+    didSet {
+      if oldValue != selection {
+        mode = .rich
+        invalidate()
+      }
+    }
+  }
+  var query = "" {
+    didSet {
+      if query != oldValue {
+        visibleRows = 80
+        invalidate()
+      }
+    }
+  }
+  private var hits: [UUID] = []
+  private var completedSearch: SearchRequest?
+  private var pendingSearch: SearchRequest?
+  private var searchTask: Task<Void, Never>?
+  private var scheduled = false
+  var message = "" { didSet { if !message.isEmpty { invalidate() } } }
+  var mode = Mode.rich { didSet { if oldValue != mode { invalidate() } } }
+  var size: Double {
+    didSet {
+      Session.preferences.set(size, forKey: "size")
+      invalidate()
+    }
+  }
+  var gallery: Bool {
+    didSet {
+      Session.preferences.set(gallery, forKey: "gallery")
+      invalidate()
+    }
+  }
+  var alphabetical: Bool {
+    didSet {
+      Session.preferences.set(alphabetical, forKey: "alphabetical")
+      invalidate()
+    }
+  }
+  init(_ store: Store, _ window: NSWindow) {
+    self.store = store
+    self.window = window
+    size = Session.preferences.object(forKey: "size") as? Double ?? 15
+    gallery = Session.preferences.bool(forKey: "gallery")
+    alphabetical = Session.preferences.bool(forKey: "alphabetical")
+  }
+  func start() {
+    store.objectWillChange.sink { [weak self] _ in self?.invalidate() }.store(in: &subscriptions)
+    controller.$embedRequest.sink { [weak self] _ in self?.invalidate() }.store(in: &subscriptions)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(command(_:)), name: actionName, object: nil)
+    shell.install(self)
+    selectFirst()
+    refresh()
+    Session.verifyReload(store)
+    #if DEBUG
+      Task { await regression() }
+    #endif
+  }
+  @objc func command(_ n: Notification) {
+    if let target = n.object as? UUID {
+      if db.notes.contains(where: { $0.id == target && $0.deleted == nil }) {
+        query = ""
+        scope = .all
+        selection = target
+      } else {
+        message = "연결된 메모를 찾을 수 없습니다."
+      }
+    }
+    if let style = n.object as? Style { format(style) }
+    if let action = n.object as? Action { perform(action) }
+
+  }
+  func invalidate() {
+    guard !scheduled else { return }
+    scheduled = true
+    DispatchQueue.main.async { [weak self] in self?.refresh() }
+  }
+  func refresh() {
+    scheduled = false
+    if pendingSearch != searchRequest {
+      pendingSearch = searchRequest
+      searchTask?.cancel()
+      if searchRequest == nil {
+        hits = []
+        completedSearch = nil
+      } else {
+        searchTask = Task { await runSearch() }
+      }
+    }
+    if searchRequest == nil && !results.contains(where: { $0.id == selection }) { selectFirst() }
+    shell.update(self)
+    if !message.isEmpty && window.attachedSheet == nil {
+      let a = NSAlert()
+      a.messageText = message
+      message = ""
+      a.beginSheetModal(for: window)
+    }
+  }
   var searchRequest: SearchRequest? {
     guard query.contains(where: { !$0.isWhitespace }) else { return nil }
     return SearchRequest(
@@ -148,16 +228,9 @@ struct Workspace: View {
     let changed = completedSearch?.query != request.query
     hits = found
     completedSearch = request
+    invalidate()
     if changed && !found.contains(where: { $0 == selection }) { selection = found.first }
   }
-  @State var searching = false
-  @State var showFormat = false
-  @State var message = ""
-  @State var visibility: NavigationSplitViewVisibility = .all
-  @State var mode = Mode.rich
-  @AppStorage("size") var size = 15.0
-  @AppStorage("gallery") var gallery = false
-  @AppStorage("alphabetical") var alphabetical = false
   var db: Library { store.db }
   var current: Note? { db.notes.first { $0.id == selection } }
   var results: [Note] {
@@ -170,134 +243,18 @@ struct Workspace: View {
     if case .folder(let id) = scope, db.folders.contains(where: { $0.id == id }) { return id }
     return db.folders[0].id
   }
-  var body: some View {
-    Group {
-      if store.loaded {
-        NavigationSplitView(columnVisibility: $visibility) {
-          sidebar.navigationSplitViewColumnWidth(min: 160, ideal: 200, max: 350)
-        } content: {
-          listing.navigationSplitViewColumnWidth(min: 215, ideal: 270, max: 500)
-        } detail: {
-          detail.frame(minWidth: 380).toolbar { tools }
-        }.navigationTitle(Session.demo == nil ? "" : "임시 보관함").tint(.orange)
-          .searchable(text: $query, isPresented: $searching, placement: .toolbar, prompt: "검색")
-          .onAppear {
-            selectFirst()
-            Session.verifyReload(store)
-          }
-          #if DEBUG
-            .task { await regression() }
-          #endif
-          .onChange(of: selection) { _, _ in
-            mode = .rich
-            showFormat = false
-          }
-          .onChange(of: scope) { _, _ in
-            visibleRows = 80
-            query = ""
-            if !results.contains(where: { $0.id == selection }) { selectFirst() }
-          }
-          .task(id: searchRequest) { await runSearch() }
-          .onChange(of: query) { _, _ in
-            visibleRows = 80
-            if searchRequest == nil && !results.contains(where: { $0.id == selection }) {
-              selectFirst()
-            }
-          }
-          .sheet(item: $controller.embedRequest) { request in
-            EmbedPanel(
-              request: request, draft: request.item,
-              pages: db.notes.filter { $0.deleted == nil && $0.id != selection },
-              createPage: { try insertPage($0, request: request) })
-          }
-          .sheet(item: $exporting) { ExportSheet(note: $0) }
-          .sheet(item: $media) { target in mediaPanel(target) }
-          .onReceive(NotificationCenter.default.publisher(for: actionName)) { n in
-            if let target = n.object as? UUID {
-              if db.notes.contains(where: { $0.id == target && $0.deleted == nil }) {
-                query = ""
-                scope = .all
-                selection = target
-              } else {
-                message = "연결된 메모를 찾을 수 없습니다."
-              }
-            }
-            if let style = n.object as? Style { format(style) }
-            if let action = n.object as? Action { perform(action) }
-          }
-          .safeAreaInset(edge: .bottom) {
-            if !store.error.isEmpty {
-              HStack {
-                Text(store.error)
-                Button("다시 저장") { store.save() }
-              }.padding().foregroundStyle(.red)
-            }
-          }
-          .alert(
-            "Inkblot",
-            isPresented: Binding(get: { !message.isEmpty }, set: { if !$0 { message = "" } })
-          ) {
-            Button("확인") { message = "" }
-          } message: {
-            Text(message)
-          }
-      } else {
-        ContentUnavailableView(
-          "보관함 오류", systemImage: "exclamationmark.triangle",
-          description: Text(store.error + "\n" + store.url.path))
-      }
-    }
-  }
   func selectFirst() { selection = results.first?.id }
-  // Update both panes in one SwiftUI transaction when the sidebar changes.
-  var sidebarSelection: Binding<Scope?> {
-    Binding(
-      get: { scope },
-      set: { next in
+  // Update both panes in one update when the sidebar changes.
+  var sidebarSelection: ValueLink<Scope?> {
+    ValueLink(
+      get: { [self] in scope },
+      set: { [self] next in
         guard next != scope else { return }
         let matches = store.listings.results(next ?? .all, query: "", alphabetical: alphabetical)
         query = ""
         scope = next
         if !matches.contains(where: { $0.id == selection }) { selection = matches.first?.id }
       })
-  }
-  var sidebar: some View {
-    List(selection: sidebarSelection) {
-      Section(Session.demo == nil ? "나의 Mac" : "임시 보관함 · 테스트 전용") {
-        folderRow("모든 메모", "folder", .all)
-        ForEach(db.descendantsList(hidden: collapsed)) { f in folderItem(f) }
-        ForEach(db.smart) { f in
-          folderRow(f.name, "folder.badge.gearshape", .smart(f.id)).contextMenu {
-            Button("스마트 폴더 편집…") { folderDialog(smart: true, rule: f) }
-            Button("스마트 폴더 삭제") {
-              store.db.smart.removeAll { $0.id == f.id }
-              scope = .all
-            }
-          }
-        }
-        folderRow("최근 삭제된 항목", "trash", .trash)
-      }
-      let tags = store.listings.tags
-      if !tags.isEmpty {
-        Section("태그") {
-          ForEach(tags, id: \.self) { tag in Label(tag, systemImage: "number").tag(Scope.tag(tag)) }
-        }
-      }
-    }.listStyle(.sidebar)
-      .contextMenu(forSelectionType: Scope.self) { keys in
-        if case .folder(let id) = keys.first, let folder = db.folders.first(where: { $0.id == id })
-        {
-          folderActions(folder)
-        }
-      }
-      .toolbar {
-        ToolbarItem {
-          Button("새로운 폴더", systemImage: "folder.badge.plus") { folderDialog() }.help("새로운 폴더")
-        }
-      }
-  }
-  func folderRow(_ name: String, _ image: String, _ key: Scope) -> some View {
-    Label(name, systemImage: image).badge(store.listings.count(key)).tag(key)
   }
   func group(_ n: Note) -> String {
     if n.deleted == nil && n.pinned { return "고정됨" }
@@ -313,9 +270,11 @@ struct Workspace: View {
     if days < 30 { return "지난 30일" }
     return date.formatted(.dateTime.year().month(.wide))
   }
-  var listing: some View {
+
+  func listing() -> NativeNoteList {
     let notes = results
-    let limit = max(visibleRows, (notes.firstIndex { $0.id == selection } ?? 0) + 1)
+    let limit =
+      gallery ? notes.count : max(visibleRows, (notes.firstIndex { $0.id == selection } ?? 0) + 1)
     let displayed = notes.prefix(limit)
     // Any of the final rows may be the first one reached by a scrollbar jump.
     let nextPage = displayed.count < notes.count ? Set(displayed.suffix(12).map(\.id)) : []
@@ -325,107 +284,9 @@ struct Workspace: View {
     }
     let sections = store.listings.sections(
       for: displayed, cache: searchRequest == nil, group: group)
-    return Group {
-      if gallery {
-        ScrollView {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 115))], spacing: 12) {
-            ForEach(sections, id: \.name) { section in
-              Section(header: Text(section.name).font(.headline)) {
-                ForEach(section.notes) { n in
-                  card(n).padding(9).frame(
-                    maxWidth: .infinity, minHeight: 105, alignment: .topLeading
-                  )
-                  .background(
-                    selection == n.id ? Color.yellow.opacity(0.32) : Color.secondary.opacity(0.09),
-                    in: RoundedRectangle(cornerRadius: 10)
-                  )
-                  .onAppear { revealMore(n.id) }
-                  .onTapGesture { selection = n.id }.contextMenu { actions(n) }
-                }
-              }
-            }
-          }.padding()
-        }
-      } else {
-        NativeNoteList(
-          workspace: self, sections: sections, showFolder: scope == .all || !query.isEmpty,
-          reveal: revealMore)
-      }
-    }.overlay {
-      if let request = searchRequest, completedSearch?.query != request.query {
-        ProgressView().controlSize(.small)
-      } else if notes.isEmpty {
-        Text(query.isEmpty ? "메모 없음" : "검색 결과 없음").foregroundStyle(.secondary)
-      }
-    }
-    .safeAreaInset(edge: .bottom) {
-      Text("메모 \(notes.count)개").font(.caption).foregroundStyle(.secondary).padding(6)
-    }
-    .toolbar {
-      ToolbarItem {
-        Button(gallery ? "목록" : "갤러리", systemImage: gallery ? "list.bullet" : "square.grid.2x2") {
-          gallery.toggle()
-        }
-      }
-      ToolbarItem {
-        Button("삭제", systemImage: "trash") { if let current { delete(current) } }.disabled(
-          current == nil)
-      }
-      ToolbarItem {
-        Button("새로운 메모", systemImage: "square.and.pencil") { create() }.help("새로운 메모 (⌘N)")
-      }
-    }
-  }
-  func card(_ n: Note) -> some View {
-    NoteCard(
-      n: n, gallery: gallery,
-      folder: scope == .all || !query.isEmpty
-        ? (db.folders.first { $0.id == n.folder }?.name ?? "") : nil,
-      index: store.listings)
-      .task(id: n.id) {
-        if n.canEdit && n.id != selection { await controller.cache.warm(n.body) }
-      }
-  }
-}
 
-private struct NoteCard: View {
-  let n: Note
-  let gallery: Bool
-  let folder: String?
-  let index: NoteListIndex
-
-  var body: some View {
-    let lines = index.lines(for: n)
-    let snippet = lines.dropFirst().joined(separator: " ")
-    return VStack(alignment: .leading, spacing: 4) {
-      HStack {
-        Text(lines.first ?? "새로운 메모").font(.headline).lineLimit(1)
-        Spacer(minLength: 2)
-        if n.status == .published {
-          Label("게시됨", systemImage: n.status.icon).font(.caption2.weight(.medium)).foregroundStyle(
-            .green
-          ).fixedSize()
-        } else {
-          Image(systemName: n.status.icon).font(.caption2).foregroundStyle(.secondary).help(
-            n.status.title
-          ).accessibilityLabel(n.status.title)
-        }
-        if !n.attachments.isEmpty { Image(systemName: "paperclip") }
-      }
-      HStack(spacing: 6) {
-        let date = n.deleted ?? n.updated
-        Text(date, style: Calendar.current.isDateInToday(date) ? .time : .date).fixedSize()
-        if !gallery {
-          Text(snippet.isEmpty ? "추가 텍스트 없음" : snippet).foregroundStyle(.secondary).lineLimit(1)
-        }
-      }.font(.callout)
-      if gallery { Text(snippet).font(.caption).lineLimit(3).foregroundStyle(.secondary) }
-      if let folder {
-        Label(folder, systemImage: "folder").font(
-          .caption
-        ).foregroundStyle(.secondary)
-      }
-    }.padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading).contentShape(
-      Rectangle())
+    return NativeNoteList(
+      workspace: self, sections: sections, showFolder: scope == .all || !query.isEmpty,
+      reveal: revealMore)
   }
 }

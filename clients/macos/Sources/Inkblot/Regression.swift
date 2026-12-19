@@ -1,5 +1,5 @@
 #if DEBUG
-  import SwiftUI
+  import AppKit
   extension Workspace {
     var isRegression: Bool {
       guard let path = Session.demo, CommandLine.arguments.contains("--regression") else {
@@ -41,6 +41,10 @@
       guard isRegression else { return }
       func wait() async { try? await Task.sleep(for: .milliseconds(600)) }
       await wait()
+      if CommandLine.arguments.contains("--shell-only") {
+        await shellRegression()
+        exit(0)
+      }
       if CommandLine.arguments.contains("--folders-only") {
         await folderRegression()
         exit(0)
@@ -189,10 +193,15 @@
       mode = .split
       await wait()
       guard controller.view?.string == changed else { exit(15) }
-      let renderer = ImageRenderer(
-        content: Text("INKBLOT 2026").font(.system(size: 48)).foregroundStyle(.black).padding(30)
-          .background(.white))
-      let png = NSBitmapImageRep(cgImage: renderer.cgImage!).representation(
+      let image = NSImage(size: NSSize(width: 480, height: 120), flipped: false) { bounds in
+        NSColor.white.setFill()
+        bounds.fill()
+        ("INKBLOT 2026" as NSString).draw(
+          at: NSPoint(x: 30, y: 30),
+          withAttributes: [.font: NSFont.systemFont(ofSize: 48), .foregroundColor: NSColor.black])
+        return true
+      }
+      let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(
         using: .png, properties: [:])!
       let text = try! await OCR.read(png)
       guard text.contains("2026") else { exit(16) }

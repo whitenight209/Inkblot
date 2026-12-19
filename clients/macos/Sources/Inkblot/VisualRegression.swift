@@ -1,14 +1,11 @@
 #if DEBUG
-  import SwiftUI
+  import AppKit
 
-  struct CardProbe: NSViewRepresentable {
+  enum CardProbe {
     final class Marker: NSView {
       var role = ""
       override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
-    let label: String
-    func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ view: Marker, context: Context) { view.role = label }
   }
   extension Workspace {
     @MainActor func visualRegression(reopened: Bool) async {

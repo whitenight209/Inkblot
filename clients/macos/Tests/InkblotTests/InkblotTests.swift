@@ -1,5 +1,5 @@
 import Foundation
-import SwiftUI
+import AppKit
 import Testing
 
 @testable import Inkblot

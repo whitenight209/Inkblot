@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 struct MarkdownTable {
   var cells: [[String]]
@@ -79,74 +79,70 @@ struct MarkdownTable {
     return lines.joined(separator: "\n")
   }
 }
-struct TableEditor: View {
-  @Binding var text: String
+final class TableEditor: FormPanel {
+  let text: ValueLink<String>
   let block: Block
-  @State var table: MarkdownTable
-  @Environment(\.dismiss) var dismiss
-  @State var conflict = false
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        Text("표 편집").font(.title2.bold())
-        Spacer()
-        Button("행 추가", systemImage: "plus") { table.addRow(table.cells.count - 1) }
-        Button("열 추가", systemImage: "plus") { table.addColumn(table.separators.count - 1) }
+  var table: MarkdownTable
+  let cells = FlippedView()
+  var fields = [[NSTextField]]()
+  init(text: ValueLink<String>, block: Block, table: MarkdownTable) {
+    self.text = text
+    self.block = block
+    self.table = table
+    super.init("표 편집", 610)
+    row([
+      ClickButton("행 추가") { [weak self] in self?.change { $0.addRow($0.cells.count - 1) } },
+      ClickButton("열 추가") { [weak self] in self?.change { $0.addColumn($0.separators.count - 1) } },
+    ])
+    add(cells.scroller(), 260)
+    reload()
+    accept.handler = { [weak self] in
+      guard let self else { return }
+      sync()
+      guard let value = self.table.replacing(block, in: text.wrappedValue) else {
+        problem = "표가 변경되었습니다. 다시 열어 주세요."
+        return
       }
-      ScrollView([.horizontal, .vertical]) {
-        Grid(horizontalSpacing: 4, verticalSpacing: 5) {
-          GridRow {
-            Color.clear.frame(width: 34, height: 24)
-            ForEach(table.separators.indices, id: \.self) { c in
-              Menu("열 \(c+1)") {
-                Button("오른쪽에 열 추가") { table.addColumn(c) }
-                Button("열 삭제", role: .destructive) { table.removeColumn(c) }.disabled(
-                  table.separators.count == 1)
-              }.frame(width: 135)
-            }
-          }
-          ForEach(table.cells.indices, id: \.self) { r in
-            GridRow {
-              Menu {
-                Button("아래에 행 추가") { table.addRow(r) }
-                Button("행 삭제", role: .destructive) { table.removeRow(r) }.disabled(r == 0)
-              } label: {
-                Text(r == 0 ? "제목" : "\(r)")
-              }.frame(width: 60)
-              ForEach(table.separators.indices, id: \.self) { c in
-                TextField(
-                  "",
-                  text: Binding(
-                    get: {
-                      guard table.cells.indices.contains(r), table.separators.indices.contains(c)
-                      else { return "" }
-                      return table.cells[r][c]
-                    },
-                    set: { value in
-                      if table.cells.indices.contains(r), table.separators.indices.contains(c) {
-                        table.cells[r][c] = value
-                      }
-                    })
-                ).fontWeight(r == 0 ? .bold : .regular).frame(width: 135).accessibilityLabel(
-                  "\(r+1)행 \(c+1)열")
-              }
-            }
-          }
-        }.padding(6)
-      }.background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-      HStack {
-        if conflict { Text("표가 변경되었습니다. 다시 열어 주세요.").foregroundStyle(.red) }
-        Spacer()
-        Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
-        Button("적용") {
-          guard let result = table.replacing(block, in: text) else {
-            conflict = true
-            return
-          }
-          text = result
-          dismiss()
-        }.keyboardShortcut(.defaultAction)
+      text.wrappedValue = value
+      dismiss()
+    }
+    finish()
+  }
+  func sync() { table.cells = fields.map { $0.map { $0.stringValue } } }
+  func change(_ change: (inout MarkdownTable) -> Void) {
+    sync()
+    change(&table)
+    reload()
+  }
+  func reload() {
+    cells.subviews.forEach { $0.removeFromSuperview() }
+    cells.setFrameSize(
+      NSSize(width: 80 + table.separators.count * 140, height: 34 + table.cells.count * 32))
+    func menu(_ i: Int, _ isRow: Bool) {
+      let b = Choice([(isRow ? "행 " : "열 ") + String(i + 1), "추가", "삭제"])
+      b.frame =
+        isRow
+        ? NSRect(x: 0, y: 32 + i * 32, width: 78, height: 26)
+        : NSRect(x: 80 + i * 140, y: 0, width: 138, height: 26)
+      b.change = { [weak self] action in
+        self?.change { t in
+          if action == 1 { if isRow { t.addRow(i) } else { t.addColumn(i) } }
+          if action == 2 { if isRow { t.removeRow(i) } else { t.removeColumn(i) } }
+        }
       }
-    }.padding(20).frame(width: 650, height: 395)
+      cells.addSubview(b)
+    }
+    for c in table.separators.indices { menu(c, false) }
+    fields = table.cells.indices.map { r in
+      menu(r, true)
+      return table.separators.indices.map { c in
+        let f = NSTextField(string: table.cells[r][c])
+        f.frame = NSRect(x: 80 + c * 140, y: 32 + r * 32, width: 136, height: 26)
+        f.setAccessibilityLabel(String(r + 1) + "행 " + String(c + 1) + "열")
+        if r == 0 { f.font = .boldSystemFont(ofSize: 13) }
+        cells.addSubview(f)
+        return f
+      }
+    }
   }
 }

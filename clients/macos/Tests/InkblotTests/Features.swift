@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 import Testing
 
 @testable import Inkblot
@@ -70,13 +70,19 @@ struct FeatureTests {
   }
   @MainActor func sample() throws -> Data {
     _ = NSApplication.shared
-    let renderer = ImageRenderer(
-      content: Text("INKBLOT 2026\n안녕하세요").font(.system(size: 66, weight: .medium)).foregroundStyle(
-        .black
-      ).padding(64).background(.white))
-    renderer.scale = 2
-    let cg = try #require(renderer.cgImage)
-    return try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+    let image = NSImage(size: NSSize(width: 680, height: 295), flipped: false) { rect in
+      NSColor.white.setFill()
+      rect.fill()
+      ("INKBLOT 2026\n안녕하세요" as NSString).draw(
+        at: NSPoint(x: 64, y: 64),
+        withAttributes: [
+          .font: NSFont.systemFont(ofSize: 66, weight: .medium), .foregroundColor: NSColor.black,
+        ])
+      return true
+    }
+    let tiff = try #require(image.tiffRepresentation)
+    let rep = try #require(NSBitmapImageRep(data: tiff))
+    return try #require(rep.representation(using: .png, properties: [:]))
   }
   @Test func vision() async throws {
     let png = try await sample()

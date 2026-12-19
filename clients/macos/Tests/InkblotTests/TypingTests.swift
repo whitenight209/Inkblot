@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 import Testing
 
 @testable import Inkblot
@@ -9,7 +9,8 @@ import Testing
     _ = NSApplication.shared
     let model = Model()
     model.text = initial
-    let coordinator = BlockInput.Coordinator(Binding(get: { model.text }, set: { model.text = $0 }))
+    let coordinator = BlockInput.Coordinator(
+      ValueLink(get: { model.text }, set: { model.text = $0 }))
     let view = BlockTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 250))
     view.isRichText = false
     view.allowsUndo = false

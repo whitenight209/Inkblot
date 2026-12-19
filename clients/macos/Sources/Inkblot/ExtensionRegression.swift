@@ -1,5 +1,5 @@
 #if DEBUG
-  import SwiftUI
+  import AppKit
 
   @MainActor enum PageFixture {
     static var input: String?

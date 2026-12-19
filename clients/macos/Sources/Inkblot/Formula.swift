@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 indirect enum MathPart: Equatable {
   case word(String)
@@ -77,49 +77,65 @@ struct FormulaParser {
     return .word(symbol)
   }
 }
-struct Formula: View {
-  let source: String
+enum Formula {
   static func symbols(_ s: String) -> String {
     s.replacing(/\\([a-zA-Z]+)/) { FormulaParser.names[String($0.1)] ?? String($0.0) }.replacing(
       /\\sqrt\{([^{}]+)\}/
     ) { "√(" + $0.1 + ")" }
   }
-  var body: some View {
-    switch Result(catching: { try FormulaParser.parse(source) }) {
-    case .success(let part): FormulaPart(part: part, size: 21).fixedSize().padding(6)
-    case .failure(let error):
-      VStack(alignment: .leading) {
-        Text(error.localizedDescription + " · 원문 표시").font(.caption).foregroundStyle(.orange)
-        Text(verbatim: source).monospaced().textSelection(.enabled)
-      }
+}
+extension Formula {
+  @MainActor static func view(_ text: String) -> NSView {
+    do { return part(try FormulaParser.parse(text), 21) } catch {
+      let label = NSTextField(labelWithString: error.localizedDescription + " · 원문 표시\n" + text)
+      label.isSelectable = true
+      label.textColor = .systemOrange
+      label.sizeToFit()
+      return label
     }
   }
-}
-private struct FormulaPart: View {
-  let part: MathPart
-  let size: CGFloat
-  var body: some View {
-    switch part {
-    case .word(let value): Text(verbatim: value).font(.system(size: size, design: .serif))
-    case .row(let terms):
-      HStack(spacing: 1) {
-        ForEach(terms.indices, id: \.self) { FormulaPart(part: terms[$0], size: size) }
-      }
-    case .root(let value):
-      HStack(spacing: 0) {
-        Text("√").font(.system(size: size * 1.35, design: .serif))
-        FormulaPart(part: value, size: size).padding(.top, 2).overlay(alignment: .top) {
-          Rectangle().frame(height: 1)
-        }
-      }
-    case .script(let value, let up):
-      FormulaPart(part: value, size: max(10, size * 0.7)).padding(up ? .bottom : .top, size * 0.72)
-    case .fraction(let a, let b):
-      VStack(spacing: 3) {
-        FormulaPart(part: a, size: max(11, size * 0.88))
-        Rectangle().frame(height: 1)
-        FormulaPart(part: b, size: max(11, size * 0.88))
-      }.fixedSize()
+  @MainActor private static func part(_ token: MathPart, _ size: CGFloat) -> NSView {
+    let box = FlippedView()
+    func add(_ child: NSView, _ x: CGFloat, _ y: CGFloat) {
+      child.setFrameOrigin(NSPoint(x: x, y: y))
+      box.addSubview(child)
+      box.setFrameSize(
+        NSSize(
+          width: max(box.frame.width, child.frame.maxX),
+          height: max(box.frame.height, child.frame.maxY)))
     }
+    func line(_ w: CGFloat, _ x: CGFloat, _ y: CGFloat) {
+      let rule = NSBox(frame: NSRect(x: 0, y: 0, width: w, height: 2))
+      rule.boxType = .separator
+      add(rule, x, y)
+    }
+    switch token {
+    case .word(let text):
+      let field = NSTextField(labelWithString: text)
+      field.font = .systemFont(ofSize: size)
+      field.sizeToFit()
+      return field
+    case .row(let parts):
+      let views = parts.map { part($0, size) }
+      let height = views.map { $0.frame.height }.max() ?? 0
+      for view in views { add(view, box.frame.width, (height - view.frame.height) / 2) }
+    case .fraction(let a, let b):
+      let top = part(a, max(11, size * 0.86))
+      let bottom = part(b, max(11, size * 0.86))
+      let width = max(top.frame.width, bottom.frame.width) + 6
+      add(top, (width - top.frame.width) / 2, 0)
+      line(width, 0, top.frame.height)
+      add(bottom, (width - bottom.frame.width) / 2, top.frame.height + 3)
+    case .root(let value):
+      let inner = part(value, size)
+      let root = part(.word("√"), max(size, inner.frame.height * 0.8))
+      add(root, 0, 0)
+      add(inner, root.frame.width, 2)
+      line(inner.frame.width, root.frame.width, 0)
+    case .script(let value, let up):
+      add(part(value, max(10, size * 0.65)), 0, up ? 0 : size * 0.67)
+      box.setFrameSize(NSSize(width: box.frame.width, height: max(box.frame.height, size * 1.5)))
+    }
+    return box
   }
 }

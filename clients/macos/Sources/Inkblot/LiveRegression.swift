@@ -1,6 +1,6 @@
 #if DEBUG
   import AVKit
-  import SwiftUI
+  import AppKit
   import WebKit
 
   enum Fixture {

@@ -1,5 +1,5 @@
 #if DEBUG
-  import SwiftUI
+  import AppKit
   import AVKit
   import WebKit
 

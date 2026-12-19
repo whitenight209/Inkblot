@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 struct ComplexGrid: Codable, Equatable {
   struct Span: Codable, Equatable {
@@ -80,94 +80,56 @@ struct ComplexGrid: Codable, Equatable {
   }
 }
 
-struct GridCanvas: View {
-  let grid: ComplexGrid
-  var selected: ComplexGrid.Span?
+final class GridCanvas: FlippedView {
+  var grid: ComplexGrid { didSet { resize() } }
+  var selected: ComplexGrid.Span? { didSet { needsDisplay = true } }
   var select: ((Int, Int) -> Void)?
-  var body: some View {
-    ZStack(alignment: .topLeading) {
-      ForEach(grid.cells.indices, id: \.self) { r in
-        ForEach(grid.widths.indices, id: \.self) { c in
-          let s = grid.span(r, c)
-          if s.row == r && s.col == c {
-            let width = CGFloat(grid.widths[c..<(c + s.across)].reduce(0, +))
-            Text(grid.cells[r][c]).lineLimit(2 * s.down).fontWeight(
-              grid.header && r == 0 ? .bold : .regular
-            )
-            .padding(.horizontal, 8).frame(
-              width: width, height: CGFloat(44 * s.down), alignment: .leading
-            )
-            .background(grid.header && r == 0 ? Color.secondary.opacity(0.13) : Color.clear)
-            .border(
-              selected == s ? Color.accentColor : Color.secondary.opacity(0.35),
-              width: selected == s ? 2 : 0.5
-            )
-            .contentShape(Rectangle()).onTapGesture { select?(r, c) }
-            .offset(x: CGFloat(grid.widths.prefix(c).reduce(0, +)), y: CGFloat(44 * r))
-          }
+  init(_ grid: ComplexGrid) {
+    self.grid = grid
+    super.init(frame: .zero)
+    resize()
+  }
+  required init?(coder: NSCoder) { nil }
+  func resize() {
+    setFrameSize(NSSize(width: grid.widths.reduce(0, +), height: grid.cells.count * 44))
+    needsDisplay = true
+  }
+  override func mouseDown(with event: NSEvent) {
+    let p = convert(event.locationInWindow, from: nil)
+    var x = 0
+    for c in grid.widths.indices {
+      x += grid.widths[c]
+      if p.x < CGFloat(x) {
+        if grid.cells.indices.contains(Int(p.y / 44)) { select?(Int(p.y / 44), c) }
+        return
+      }
+    }
+  }
+  override func draw(_ dirty: NSRect) {
+    for r in grid.cells.indices {
+      for c in grid.widths.indices {
+        let s = grid.span(r, c)
+        guard s.row == r, s.col == c else { continue }
+        let rect = NSRect(
+          x: grid.widths.prefix(c).reduce(0, +), y: r * 44,
+          width: grid.widths[c..<(c + s.across)].reduce(0, +), height: s.down * 44)
+        guard rect.intersects(dirty) else { continue }
+        let header = grid.header && r == 0
+        if header {
+          NSColor.quaternaryLabelColor.setFill()
+          rect.fill()
         }
-      }
-    }.frame(
-      width: CGFloat(grid.widths.reduce(0, +)), height: CGFloat(grid.cells.count * 44),
-      alignment: .topLeading)
-  }
-}
-struct GridControls: View {
-  @Binding var grid: ComplexGrid
-  @State var r = 0
-  @State var c = 0
-  @State var across = 1
-  @State var down = 1
-  @State var error = false
-  func choose(_ row: Int, _ col: Int) {
-    let s = grid.span(row, col)
-    r = s.row
-    c = s.col
-    across = s.across
-    down = s.down
-    error = false
-  }
-  var body: some View {
-    HStack {
-      Button("행 추가") {
-        grid.add(row: true, at: r + 1)
-        choose(r, c)
-      }.disabled(grid.cells.count >= 100)
-      Button("열 추가") {
-        grid.add(row: false, at: c + 1)
-        choose(r, c)
-      }.disabled(grid.widths.count >= 24)
-      Button("행 삭제") {
-        grid.remove(row: true, at: r)
-        choose(0, 0)
-      }.disabled(grid.cells.count == 1)
-      Button("열 삭제") {
-        grid.remove(row: false, at: c)
-        choose(0, 0)
-      }.disabled(grid.widths.count == 1)
-      Spacer()
-      Toggle("제목 행", isOn: $grid.header)
-    }
-    ScrollView([.vertical, .horizontal]) {
-      GridCanvas(grid: grid, selected: grid.span(r, c), select: choose).padding(5)
-    }.frame(height: 210)
-    TextField(
-      "선택한 셀의 내용", text: Binding(get: { grid.cells[r][c] }, set: { grid.cells[r][c] = $0 }),
-      axis: .vertical
-    ).lineLimit(1...4)
-    HStack {
-      Stepper("열 너비 \(grid.widths[c])", value: $grid.widths[c], in: 80...400, step: 10)
-      Stepper("가로 \(across)", value: $across, in: 1...(grid.widths.count - c))
-      Stepper("세로 \(down)", value: $down, in: 1...(grid.cells.count - r))
-      Button("병합") { error = !grid.merge(.init(row: r, col: c, down: down, across: across)) }
-        .disabled(across * down == 1)
-      Button("분할") {
-        _ = grid.merge(.init(row: r, col: c, down: 1, across: 1))
-        choose(r, c)
+        (s == selected ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+        let path = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
+        path.lineWidth = selected == s ? 2 : 1
+        path.stroke()
+        (grid.cells[r][c] as NSString).draw(
+          in: rect.insetBy(dx: 6, dy: 5),
+          withAttributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: header ? .bold : .regular),
+            .foregroundColor: NSColor.labelColor,
+          ])
       }
     }
-    Text(error ? "다른 병합 셀과 겹칩니다. 먼저 분할하세요." : "셀을 선택한 후 내용을 편집하세요. 병합으로 가린 셀은 분할하면 다시 나타납니다.").font(
-      .caption
-    ).foregroundStyle(.secondary)
   }
 }

@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 struct PagePlan {
   weak var owner: RichView? = nil

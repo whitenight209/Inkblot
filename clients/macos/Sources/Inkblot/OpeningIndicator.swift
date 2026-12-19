@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 /// The progress panel occupies the editor only. A fast cache hit must not
 /// replace it in the same AppKit update that paints the selected row.
@@ -73,15 +73,4 @@ import SwiftUI
     spinner.stopAnimation(nil)
     removeFromSuperview()
   }
-}
-
-struct PreviewOpeningIndicator: NSViewRepresentable {
-  let displayed: () -> Void
-
-  func makeNSView(context: Context) -> OpeningIndicator {
-    let panel = OpeningIndicator(frame: .zero, preview: true)
-    panel.afterDisplay(displayed)
-    return panel
-  }
-  func updateNSView(_ panel: OpeningIndicator, context: Context) {}
 }
