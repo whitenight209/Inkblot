@@ -26,7 +26,10 @@ struct OutlineEntry: Identifiable, Equatable {
   let level: Int
   let title: String
   static func entries(_ source: String) -> [Self] {
-    Block.parse(source).compactMap { block in
+    entries(Block.parse(source))
+  }
+  static func entries(_ blocks: [Block]) -> [Self] {
+    blocks.compactMap { block in
       guard block.kind == .text, let level = Heading.level(block.source) else { return nil }
       return Self(id: block.id, level: level, title: RichRow(block.source).content.string)
     }

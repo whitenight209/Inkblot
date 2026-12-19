@@ -81,6 +81,7 @@ struct Embed: Equatable {
     return code
   }
   static func parse(_ raw: String) -> Embed? {
+    guard let first = raw.utf8.first, [33, 45, 58, 91, 96].contains(first) else { return nil }
     if let block = parseExtra(raw) { return block }
     if raw.hasPrefix(gridPrefix),
       let grid = try? JSONDecoder().decode(

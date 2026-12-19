@@ -2,9 +2,12 @@ import AppKit
 import SwiftUI
 
 @MainActor extension RichDocument {
-  func display(_ size: CGFloat, expanded: Set<Int> = []) -> NSAttributedString {
+  func display(_ size: CGFloat, expanded: Set<Int> = [], only line: Int? = nil)
+    -> NSAttributedString
+  {
     let value = NSMutableAttributedString(string: "")
-    for (i, row) in rows.enumerated() {
+    for i in line.map({ $0..<($0 + 1) }) ?? rows.indices {
+      let row = rows[i]
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineSpacing = 4
       paragraph.paragraphSpacing = 4
@@ -228,19 +231,23 @@ import SwiftUI
       render(selectedRange())
     }
   }
-  private func render(_ selection: NSRange) {
+  private func render(_ selection: NSRange, only line: Int? = nil) {
     painting = true
     defer { painting = false }
     expandedRows = expandedRows.filter {
       document.rows.indices.contains($0) && document.rows[$0].source == cardSources[$0]
     }
-    let display = document.display(pointSize, expanded: expandedRows)
-    let start = max(0, min(selection.location, display.length))
-    let next = NSRange(location: start, length: min(selection.length, display.length - start))
-    if string.utf8.elementsEqual(display.string.utf8), let storage = textStorage {
+    let sameText = string.utf8.elementsEqual(document.visible.utf8)
+    let changedLine = sameText ? line : nil
+    let offset = changedLine.map { document.rows[$0].start } ?? 0
+    let display = document.display(pointSize, expanded: expandedRows, only: changedLine)
+    let start = max(0, min(selection.location, document.length))
+    let next = NSRange(location: start, length: min(selection.length, document.length - start))
+    if sameText, let storage = textStorage {
       storage.beginEditing()
       display.enumerateAttributes(in: NSRange(location: 0, length: display.length)) { attrs, r, _ in
-        storage.setAttributes(attrs, range: r)
+        storage.setAttributes(
+          attrs, range: NSRange(location: r.location + offset, length: r.length))
       }
       storage.endEditing()
     } else {
@@ -280,7 +287,7 @@ import SwiftUI
   }
   func commit(
     _ source: String, _ selection: NSRange, prior: NSRange? = nil, projection: RichDocument? = nil,
-    continuous: Bool = false
+    continuous: Bool = false, changedLine: Int? = nil
   ) {
     hideTools()
     let old = document.source
@@ -303,7 +310,7 @@ import SwiftUI
       document = projection ?? RichDocument(source)
       changed?(source)
     }
-    render(selection)
+    render(selection, only: changedLine)
     scrollRangeToVisible(selectedRange())
   }
   func textView(_ textView: NSTextView, shouldChangeTextIn r: NSRange, replacementString: String?)
@@ -397,7 +404,7 @@ import SwiftUI
     }
     let replacement = new.substring(
       with: NSRange(location: range.location, length: new.length - old.length + range.length))
-    guard let (source, caret) = document.edit(range, replacement, typing: pending) else {
+    guard let (source, caret, line) = document.edit(range, replacement, typing: pending) else {
       render(prior)
       unsupported?()
       return
@@ -408,7 +415,11 @@ import SwiftUI
       && source.first?.isLetter == true && RichRow(source).prefix.isEmpty
       && !RichRow(source).literal
     let raw = needsTitle ? "# " + source : source
-    let projected = RichDocument(raw)
+    let index = document.index(range.location)
+    let partial = line.flatMap {
+      document.updatingLine(index, to: needsTitle ? raw : $0, source: raw)
+    }
+    let projected = partial ?? RichDocument(raw)
     // Keep the unchanged suffix to the right of the insertion point. Hidden delimiters
     // and replacement glyphs have different UTF-16 lengths from the text AppKit inserted.
     let mapped = max(0, projected.length - (document.length - NSMaxRange(range)))
@@ -420,7 +431,7 @@ import SwiftUI
       && projected.visible.utf8.elementsEqual(string.utf8)
     commit(
       raw, NSRange(location: mapped, length: 0), prior: prior, projection: projected,
-      continuous: continuous)
+      continuous: continuous, changedLine: partial == nil ? nil : index)
     refreshCommands()
   }
   func apply(_ style: Style) {

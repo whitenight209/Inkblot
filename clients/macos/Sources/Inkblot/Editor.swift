@@ -158,15 +158,37 @@ struct Editor: NSViewRepresentable {
   @MainActor class Coordinator: NSObject, NSTextViewDelegate {
     var parent: Editor
     init(_ parent: Editor) { self.parent = parent }
+    private var edit: (start: Int, length: Int)?
+    func textView(
+      _ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString value: String?
+    ) -> Bool {
+      edit = nil
+      let raw = view.string as NSString
+      if let value, !view.hasMarkedText(), !value.contains(where: { $0.isNewline }),
+        NSMaxRange(range) <= raw.length,
+        !raw.substring(with: range).contains(where: { $0.isNewline }),
+        raw.range(of: "```").location == NSNotFound
+      {
+        edit = (range.location, raw.length - range.length + value.utf16.count)
+      }
+      return true
+    }
     func textViewDidChangeSelection(_ note: Notification) {
       (note.object as? BlockTextView)?.selectionChanged()
     }
     func textDidChange(_ notification: Notification) {
       guard let v = notification.object as? NSTextView else { return }
+      defer { edit = nil }
       guard !v.hasMarkedText() else { return }
       (v as? BlockTextView)?.remember(parent.text)
       parent.text = v.string
-      paint(v)
+      if let edit, edit.length == v.textStorage?.length, edit.start <= edit.length,
+        (v.string as NSString).range(of: "```").location == NSNotFound
+      {
+        paint(v, lineAt: edit.start)
+      } else {
+        paint(v)
+      }
     }
     func textView(_ v: NSTextView, doCommandBy selector: Selector) -> Bool {
       guard selector == #selector(NSResponder.insertNewline(_:)), !v.hasMarkedText(),
@@ -180,7 +202,7 @@ struct Editor: NSViewRepresentable {
       v.insertText(next.isEmpty ? "" : "\n" + next, replacementRange: next.isEmpty ? before : r)
       return true
     }
-    func paint(_ v: NSTextView) {
+    func paint(_ v: NSTextView, lineAt: Int? = nil) {
       guard let storage = v.textStorage else { return }
       let size = parent.size
       let para = NSMutableParagraphStyle()
@@ -191,10 +213,13 @@ struct Editor: NSViewRepresentable {
       ]
       let s = v.string as NSString
       storage.beginEditing()
-      storage.setAttributes(base, range: NSRange(location: 0, length: s.length))
-      var pos = 0
+      let target =
+        lineAt.map { s.lineRange(for: NSRange(location: $0, length: 0)) }
+        ?? NSRange(location: 0, length: s.length)
+      storage.setAttributes(base, range: target)
+      var pos = target.location
       var code = false
-      while pos < s.length {
+      while pos < NSMaxRange(target) {
         let range = s.lineRange(for: NSRange(location: pos, length: 0))
         let line = s.substring(with: range)
         if code || line.hasPrefix("```") {

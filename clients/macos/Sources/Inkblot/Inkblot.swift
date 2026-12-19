@@ -18,22 +18,30 @@ import UniformTypeIdentifiers
 }
 @main struct Inkblot: App {
   @NSApplicationDelegateAdaptor(Delegate.self) var delegate
-  @StateObject private var store: Store
-  init() {
-    let root = Session.demo ?? URL.applicationSupportDirectory.appending(path: "InkblotNative")
-    let store = Store(url: root.appending(path: "Library.json"))
-    Session.seed(store)
-    Delegate.store = store
-    _store = StateObject(wrappedValue: store)
-  }
+  @State private var store: Store?
   var body: some Scene {
     Window("Inkblot", id: "main") {
-      Workspace(store: store).defaultAppStorage(Session.preferences).frame(
-        minWidth: 850, minHeight: 500
-      )
-      .onReceive(
-        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
-      ) { _ in store.save() }
+      Group {
+        if let store {
+          Workspace(store: store)
+            .onReceive(
+              NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+            ) { _ in
+              store.save()
+            }
+        } else {
+          ProgressView("메모 불러오는 중…")
+            .task {
+              let root =
+                Session.demo ?? URL.applicationSupportDirectory.appending(path: "InkblotNative")
+              let loaded = await Store.open(root.appending(path: "Library.json"))
+              guard !Task.isCancelled, store == nil else { return }
+              Session.seed(loaded)
+              Delegate.store = loaded
+              store = loaded
+            }
+        }
+      }.defaultAppStorage(Session.preferences).frame(minWidth: 850, minHeight: 500)
     }.defaultSize(width: 1160, height: 740)
       .commands {
         CommandGroup(replacing: .newItem) {
@@ -102,6 +110,7 @@ enum Mode: String, CaseIterable {
 struct Workspace: View {
   @ObservedObject var store: Store
   @StateObject var controller = TextController()
+  @State private var visibleRows = 80
   @State var collapsed = Set<UUID>()
   @State var exporting: Note?
   @State var media: MediaTarget?
@@ -118,7 +127,9 @@ struct Workspace: View {
   @AppStorage("alphabetical") var alphabetical = false
   var db: Library { store.db }
   var current: Note? { db.notes.first { $0.id == selection } }
-  var results: [Note] { db.matches(scope ?? .all, query: query, alphabetical: alphabetical) }
+  var results: [Note] {
+    store.listings.results(scope ?? .all, query: query, alphabetical: alphabetical)
+  }
   var destination: UUID {
     if case .folder(let id) = scope, db.folders.contains(where: { $0.id == id }) { return id }
     return db.folders[0].id
@@ -146,10 +157,12 @@ struct Workspace: View {
             showFormat = false
           }
           .onChange(of: scope) { _, _ in
+            visibleRows = 80
             query = ""
             if !results.contains(where: { $0.id == selection }) { selectFirst() }
           }
           .onChange(of: query) { _, _ in
+            visibleRows = 80
             if !results.contains(where: { $0.id == selection }) { selectFirst() }
           }
           .sheet(item: $controller.embedRequest) { request in
@@ -197,8 +210,20 @@ struct Workspace: View {
     }
   }
   func selectFirst() { selection = results.first?.id }
+  // Update both panes in one SwiftUI transaction when the sidebar changes.
+  var sidebarSelection: Binding<Scope?> {
+    Binding(
+      get: { scope },
+      set: { next in
+        guard next != scope else { return }
+        let matches = store.listings.results(next ?? .all, query: "", alphabetical: alphabetical)
+        query = ""
+        scope = next
+        if !matches.contains(where: { $0.id == selection }) { selection = matches.first?.id }
+      })
+  }
   var sidebar: some View {
-    List(selection: $scope) {
+    List(selection: sidebarSelection) {
       Section(Session.demo == nil ? "나의 Mac" : "임시 보관함 · 테스트 전용") {
         folderRow("모든 메모", "folder", .all)
         ForEach(db.descendantsList(hidden: collapsed)) { f in folderItem(f) }
@@ -213,7 +238,7 @@ struct Workspace: View {
         }
         folderRow("최근 삭제된 항목", "trash", .trash)
       }
-      let tags = Set(db.notes.filter { $0.deleted == nil }.flatMap(\.tags)).sorted()
+      let tags = store.listings.tags
       if !tags.isEmpty {
         Section("태그") {
           ForEach(tags, id: \.self) { tag in Label(tag, systemImage: "number").tag(Scope.tag(tag)) }
@@ -227,7 +252,7 @@ struct Workspace: View {
       }
   }
   func folderRow(_ name: String, _ image: String, _ key: Scope) -> some View {
-    Label(name, systemImage: image).badge(db.matches(key).count).tag(key)
+    Label(name, systemImage: image).badge(store.listings.count(key)).tag(key)
   }
   func group(_ n: Note) -> String {
     if n.deleted == nil && n.pinned { return "고정됨" }
@@ -245,17 +270,26 @@ struct Workspace: View {
   }
   var listing: some View {
     let notes = results
-    let sections = notes.reduce(into: [String]()) { list, n in
-      let key = group(n)
-      if list.last != key { list.append(key) }
+    let limit = max(visibleRows, (notes.firstIndex { $0.id == selection } ?? 0) + 1)
+    let displayed = notes.prefix(limit)
+    // Any of the final rows may be the first one reached by a scrollbar jump.
+    let nextPage = displayed.count < notes.count ? Set(displayed.suffix(12).map(\.id)) : []
+    func revealMore(_ id: UUID) {
+      guard nextPage.contains(id), visibleRows <= limit else { return }
+      visibleRows = limit + 80
+    }
+    let sections = displayed.reduce(into: [(name: String, notes: [Note])]()) { groups, note in
+      let key = group(note)
+      if groups.last?.name != key { groups.append((key, [])) }
+      groups[groups.count - 1].notes.append(note)
     }
     return Group {
       if gallery {
         ScrollView {
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 115))], spacing: 12) {
-            ForEach(sections, id: \.self) { name in
-              Section(header: Text(name).font(.headline)) {
-                ForEach(notes.filter { group($0) == name }) { n in
+            ForEach(sections, id: \.name) { section in
+              Section(header: Text(section.name).font(.headline)) {
+                ForEach(section.notes) { n in
                   card(n).padding(9).frame(
                     maxWidth: .infinity, minHeight: 105, alignment: .topLeading
                   )
@@ -263,6 +297,7 @@ struct Workspace: View {
                     selection == n.id ? Color.yellow.opacity(0.32) : Color.secondary.opacity(0.09),
                     in: RoundedRectangle(cornerRadius: 10)
                   )
+                  .onAppear { revealMore(n.id) }
                   .onTapGesture { selection = n.id }.contextMenu { actions(n) }
                 }
               }
@@ -271,16 +306,19 @@ struct Workspace: View {
         }
       } else {
         List(selection: $selection) {
-          ForEach(sections, id: \.self) { name in
-            Section(name) {
-              ForEach(notes.filter { group($0) == name }) { n in
+          ForEach(sections, id: \.name) { section in
+            Section(section.name) {
+              ForEach(section.notes) { n in
                 card(n).tag(n.id).contextMenu { actions(n) }.draggable(n.id.uuidString)
+                  .onAppear { revealMore(n.id) }
               }
             }
           }
           // Restoration can move the same selected ID across sections during an AppKit selection callback.
-          // Give each folder its own list identity so SwiftUI does not diff the two data sources.
-        }.id(scope).listStyle(.inset).onDeleteCommand { if let current { delete(current) } }
+          // Only Trash needs a separate list. Keep the table alive between ordinary folders.
+        }.id(scope == .trash).listStyle(.inset).onDeleteCommand {
+          if let current { delete(current) }
+        }
       }
     }.overlay {
       if notes.isEmpty { Text(query.isEmpty ? "메모 없음" : "검색 결과 없음").foregroundStyle(.secondary) }
@@ -304,9 +342,26 @@ struct Workspace: View {
     }
   }
   func card(_ n: Note) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
+    NoteCard(
+      n: n, gallery: gallery,
+      folder: scope == .all || !query.isEmpty
+        ? (db.folders.first { $0.id == n.folder }?.name ?? "") : nil,
+      index: store.listings)
+  }
+}
+
+private struct NoteCard: View {
+  let n: Note
+  let gallery: Bool
+  let folder: String?
+  let index: NoteListIndex
+
+  var body: some View {
+    let lines = index.lines(for: n)
+    let snippet = lines.dropFirst().joined(separator: " ")
+    return VStack(alignment: .leading, spacing: 4) {
       HStack {
-        Text(n.title).font(.headline).lineLimit(1)
+        Text(lines.first ?? "새로운 메모").font(.headline).lineLimit(1)
         Spacer(minLength: 2)
         if n.status == .published {
           Label("게시됨", systemImage: n.status.icon).font(.caption2.weight(.medium)).foregroundStyle(
@@ -323,12 +378,12 @@ struct Workspace: View {
         let date = n.deleted ?? n.updated
         Text(date, style: Calendar.current.isDateInToday(date) ? .time : .date).fixedSize()
         if !gallery {
-          Text(n.snippet.isEmpty ? "추가 텍스트 없음" : n.snippet).foregroundStyle(.secondary).lineLimit(1)
+          Text(snippet.isEmpty ? "추가 텍스트 없음" : snippet).foregroundStyle(.secondary).lineLimit(1)
         }
       }.font(.callout)
-      if gallery { Text(n.snippet).font(.caption).lineLimit(3).foregroundStyle(.secondary) }
-      if scope == .all || !query.isEmpty {
-        Label(db.folders.first { $0.id == n.folder }?.name ?? "", systemImage: "folder").font(
+      if gallery { Text(snippet).font(.caption).lineLimit(3).foregroundStyle(.secondary) }
+      if let folder {
+        Label(folder, systemImage: "folder").font(
           .caption
         ).foregroundStyle(.secondary)
       }

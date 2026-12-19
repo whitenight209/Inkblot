@@ -15,6 +15,9 @@ struct Inline {
   }
   // A stack lets bold and italic share delimiters (***both***).
   static func decode(_ s: String) -> NSAttributedString? {
+    if !s.utf8.contains(where: { $0 == 42 || $0 == 60 || $0 == 126 || $0 == 61 || $0 == 96 }) {
+      return span(s)
+    }
     let out = NSMutableAttributedString(string: "")
     var rest = s[...]
     var bits = 0
@@ -79,7 +82,7 @@ struct Inline {
 enum Heading {
   static let sizes: [CGFloat] = [10, 7, 5, 3, 1, 0]
   static func level(_ raw: String) -> Int? {
-    guard let m = raw.firstMatch(of: /^(#{1,6})[ \t]/) else { return nil }
+    guard raw.first == "#", let m = raw.firstMatch(of: /^(#{1,6})[ \t]/) else { return nil }
     return m.1.count
   }
   static func offset(_ prefix: String) -> CGFloat? { level(prefix).map { sizes[$0 - 1] } }
@@ -157,18 +160,19 @@ struct RichRow {
 }
 
 struct RichDocument {
-  let source: String
+  private(set) var source: String
   var rows: [RichRow] = []
   var length: Int { rows.last?.end ?? 0 }
-  var visible: String { rows.map { $0.label + $0.content.string }.joined(separator: "\n") }
+  private(set) var visible = ""
   init(_ text: String) {
     source = text
     let lines = text.components(separatedBy: "\n")
     var code: String?
     var index = 0
     let tables = Dictionary(
-      uniqueKeysWithValues: Block.parse(text).filter { $0.kind == .table || $0.kind == .embed }.map
-      { ($0.id, $0) })
+      uniqueKeysWithValues: Block.parseLines(lines).filter {
+        $0.kind == .table || $0.kind == .embed
+      }.map { ($0.id, $0) })
     while index < lines.count {
       var row: RichRow
       if let table = tables[index], code == nil {
@@ -198,6 +202,30 @@ struct RichDocument {
       row.start = rows.last.map { $0.end + 1 } ?? 0
       rows.append(row)
     }
+    visible = rows.map { $0.label + $0.content.string }.joined(separator: "\n")
+  }
+
+  // Only reuse rows if editing cannot create or remove a structural boundary.
+  // Fences, Markdown tables and embedded cards still go through the full parser.
+  func updatingLine(_ i: Int, to line: String, source: String) -> RichDocument? {
+    let old = rows[i]
+    guard !old.literal, old.table == nil, !old.source.contains("|"), !line.contains("|"),
+      !line.contains(where: { $0.isNewline }), !line.contains("```"), !line.contains("~~~"),
+      Embed.parse(line) == nil
+    else { return nil }
+    var next = self
+    var row = RichRow(line)
+    row.start = old.start
+    let delta = row.end - old.end
+    next.rows[i] = row
+    if delta != 0 {
+      for j in (i + 1)..<rows.count { next.rows[j].start += delta }
+    }
+    next.source = source
+    next.visible = (visible as NSString).replacingCharacters(
+      in: NSRange(location: old.start, length: old.end - old.start),
+      with: row.label + row.content.string)
+    return next
   }
   func index(_ offset: Int) -> Int { rows.lastIndex { $0.start <= offset } ?? 0 }
   func replacing(_ range: ClosedRange<Int>, with values: [String]) -> String {
@@ -206,7 +234,8 @@ struct RichDocument {
     return raw.joined(separator: "\n")
   }
   // Never serialize unaffected rows. A table can only be changed through its sheet or source.
-  func edit(_ range: NSRange, _ replacement: String, typing: Int? = nil) -> (String, Int)? {
+  func edit(_ range: NSRange, _ replacement: String, typing: Int? = nil) -> (String, Int, String?)?
+  {
     guard NSMaxRange(range) <= length else { return nil }
     let a = index(range.location)
     let b = index(NSMaxRange(range))
@@ -215,7 +244,7 @@ struct RichDocument {
     if a == b, first.table != nil, replacement == "\n", range.length == 0,
       range.location == first.end
     {
-      return (replacing(a...b, with: [first.source, ""]), first.end + 1)
+      return (replacing(a...b, with: [first.source, ""]), first.end + 1, nil)
     }
     guard !rows[a...b].contains(where: { $0.table != nil }) else { return nil }
     let start = max(0, range.location - first.bodyStart)
@@ -248,7 +277,7 @@ struct RichDocument {
     let result = replacing(a...b, with: lines)
     let caret =
       first.start + (prefix.isEmpty ? 0 : first.label.utf16.count) + start + replacement.utf16.count
-    return (result, caret)
+    return (result, caret, a == b && lines.count == 1 ? lines[0] : nil)
   }
   func inline(_ style: Style, range: NSRange) -> String? {
     let bit = Inline.bit(style)

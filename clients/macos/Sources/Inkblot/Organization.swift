@@ -18,21 +18,36 @@ enum Criterion: String, CaseIterable, Codable {
     case .sketch: n.attachments.contains { $0.strokes != nil }
     case .tag: !n.tags.isEmpty
     case .table:
-      Block.parse(n.body).contains {
-        $0.kind == .table || ($0.kind == .embed && Embed.parse($0.source)?.kind == .grid)
-      }
+      (n.body.contains("|") || n.body.contains(Embed.gridPrefix))
+        && Block.parse(n.body).contains {
+          $0.kind == .table || ($0.kind == .embed && Embed.parse($0.source)?.kind == .grid)
+        }
     case .task, .done:
-      Block.parse(n.body).contains { block in
-        guard block.kind == .text, let match = block.source.firstMatch(of: /^\s*[-*+] \[([ xX])\]/)
-        else { return false }
-        return (match.1 == " ") == (self == .task)
-      }
+      Self.checklist(n.body, done: self == .done)
     case .today, .week, .month:
       (Calendar.current.dateComponents(
         [.day], from: Calendar.current.startOfDay(for: n.updated),
         to: Calendar.current.startOfDay(for: now)
       ).day ?? 100) < (self == .today ? 1 : self == .week ? 7 : 30)
     }
+  }
+  private static func checklist(_ text: String, done: Bool) -> Bool {
+    guard text.utf8.contains(91) else { return false }
+    func test(_ line: Substring) -> Bool {
+      guard let match = line.firstMatch(of: /^\s*[-*+] \[([ xX])\]/) else { return false }
+      return (match.1 != " ") == done
+    }
+    // Fenced code and tables can contain checkbox-looking text.
+    if text.utf8.contains(13) || text.contains("|") || text.contains("```") || text.contains("~~~")
+    {
+      return Block.parse(text).contains { $0.kind == .text && test($0.source[...]) }
+    }
+    var rest = text[...]
+    while let end = rest.firstIndex(of: "\n") {
+      if test(rest[..<end]) { return true }
+      rest = rest[rest.index(after: end)...]
+    }
+    return test(rest)
   }
 }
 extension Smart {
@@ -51,7 +66,8 @@ extension Smart {
 }
 extension Note {
   var searchable: String {
-    ([body] + attachments.flatMap { [$0.name, $0.recognized ?? ""] }).joined(separator: "\n")
+    if attachments.isEmpty { return body }
+    return ([body] + attachments.flatMap { [$0.name, $0.recognized ?? ""] }).joined(separator: "\n")
   }
 }
 extension Library {
@@ -114,7 +130,7 @@ extension Workspace {
       }
       Label(f.name, systemImage: "folder")
     }.padding(.leading, CGFloat(min(db.ancestors(f.id).count, 6)) * 13)
-      .badge(db.matches(.folder(f.id)).count).tag(Scope.folder(f.id)).help(db.path(f))
+      .badge(store.listings.count(.folder(f.id))).tag(Scope.folder(f.id)).help(db.path(f))
       .contextMenu {
         Button("새로운 하위 폴더…") { folderDialog(parent: f.id) }
         Button("이름 변경…") { folderDialog(folder: f) }

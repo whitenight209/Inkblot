@@ -7,7 +7,9 @@ struct Block: Identifiable {
   let kind: Kind
   var language: String = "text"
   static func parse(_ body: String) -> [Block] {
-    let lines = body.components(separatedBy: "\n")
+    parseLines(body.components(separatedBy: "\n"))
+  }
+  static func parseLines(_ lines: [String]) -> [Block] {
     var result = [Block]()
     var i = 0
     while i < lines.count {
@@ -68,10 +70,11 @@ struct Preview: View {
   @State private var editing: Block?
   var body: some View {
     ScrollViewReader { proxy in
-      let outline = OutlineEntry.entries(text)
+      let blocks = Block.parse(text)
+      let outline = OutlineEntry.entries(blocks)
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
-          ForEach(Block.parse(text)) { block in
+          ForEach(blocks) { block in
             switch block.kind {
             case .code:
               BlockInput(text: .constant(block.source), language: block.language, readOnly: true)

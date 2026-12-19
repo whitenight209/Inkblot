@@ -34,21 +34,35 @@ struct Note: Codable, Identifiable, Hashable {
   var status: Publication { publication ?? .draft }
   var canEdit: Bool { deleted == nil && status == .draft }
   var lines: [String] {
-    body.split(whereSeparator: \.isNewline).prefix(4).map {
+    body.split(maxSplits: 4, whereSeparator: \.isNewline).prefix(4).map {
       let raw = String($0)
       return Embed.parse(raw)?.title ?? RichRow(raw).content.string
     }
   }
-  var title: String { lines.first ?? "새로운 메모" }
+  var title: String {
+    guard let line = body.split(maxSplits: 1, whereSeparator: \.isNewline).first else {
+      return "새로운 메모"
+    }
+    let raw = String(line)
+    return Embed.parse(raw)?.title ?? RichRow(raw).content.string
+  }
   var snippet: String { lines.dropFirst().joined(separator: " ") }
   var tags: Set<String> {
-    Set(
-      body.split(whereSeparator: \.isWhitespace).compactMap {
-        guard $0.first == "#", $0.count > 1,
-          $0.dropFirst().allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
-        else { return nil }
-        return String($0.dropFirst())
-      })
+    // Skip ordinary words without allocating an array of every token.
+    var tags = Set<String>()
+    var bytes = body.utf8[...]
+    while let offset = bytes.firstIndex(of: 0x23) {
+      bytes = bytes[bytes.index(after: offset)...]
+      guard let hash = offset.samePosition(in: body), body[hash] == "#",
+        hash == body.startIndex || body[body.index(before: hash)].isWhitespace
+      else { continue }
+      let word = body[body.index(after: hash)...].prefix { !$0.isWhitespace }
+      if !word.isEmpty && word.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
+      {
+        tags.insert(String(word))
+      }
+    }
+    return tags
   }
 }
 enum Scope: Hashable {
@@ -72,10 +86,11 @@ struct Library: Codable {
   var notes = [Note]()
   func matches(_ scope: Scope, query: String = "", alphabetical: Bool = false) -> [Note] {
     let words = query.split(whereSeparator: \.isWhitespace)
-    return notes.filter { note in
+    let filtered = notes.filter { note in
       if (scope == .trash) != (note.deleted != nil) { return false }
       if !words.isEmpty {
-        return words.allSatisfy { note.searchable.localizedStandardContains(String($0)) }
+        let text = note.searchable
+        return words.allSatisfy { text.localizedStandardContains(String($0)) }
       }
       switch scope {
       case .smart(let id):
@@ -84,10 +99,21 @@ struct Library: Codable {
       case .tag(let tag): return note.tags.contains(tag)
       default: return true
       }
-    }.sorted { a, b in
+    }
+    return Self.ordered(filtered, alphabetical: alphabetical)
+  }
+  static func ordered(_ notes: [Note], alphabetical: Bool) -> [Note] {
+    var titles = [UUID: String]()
+    if alphabetical {
+      for n in notes where n.deleted == nil { titles[n.id] = n.title }
+    }
+    return notes.sorted { a, b in
       if let x = a.deleted, let y = b.deleted { return x > y }
       if a.pinned != b.pinned { return a.pinned }
-      if alphabetical { return a.title.localizedStandardCompare(b.title) == .orderedAscending }
+      if alphabetical {
+        return (titles[a.id] ?? a.title).localizedStandardCompare(titles[b.id] ?? b.title)
+          == .orderedAscending
+      }
       return a.updated > b.updated
     }
   }
@@ -100,7 +126,8 @@ struct Library: Codable {
   }
   static func read(_ url: URL) throws -> Library {
     if !FileManager.default.fileExists(atPath: url.path) { return Library() }
-    let db = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    let db = try JSONDecoder().decode(
+      Self.self, from: Data(contentsOf: url, options: .mappedIfSafe))
     let ids = Set(db.folders.map(\.id))
     guard db.validTree, db.version == 1, !ids.isEmpty, ids.count == db.folders.count,
       Set(db.notes.map(\.id)).count == db.notes.count,
@@ -117,17 +144,40 @@ struct Library: Codable {
 }
 
 @MainActor final class Store: ObservableObject {
-  @Published var db = Library() { didSet { schedule() } }
+  private let index = NoteListIndex()
+  var listings: NoteListIndex {
+    index.refresh(db)
+    return index
+  }
+  @Published var db = Library() {
+    didSet {
+      index.invalidate()
+      schedule()
+    }
+  }
   @Published var error = ""
   @Published var dirty = false
   private var ready = false
   private var pending: Task<Void, Never>?
+  // Every writer to this file shares one queue. Explicit saves (including
+  // quit), publication and page creation must finish before returning.
+  private let writer = DispatchQueue(label: "local.inkblot.library-writes", qos: .utility)
+  private var revision: UInt64 = 0
   let url: URL
   var loaded: Bool { ready }
-  init(url: URL) {
+  convenience init(url: URL) {
+    self.init(url: url, result: Result { try Library.read(url) })
+  }
+  static func open(_ url: URL) async -> Store {
+    let result = await Task.detached(priority: .userInitiated) {
+      Result { try Library.read(url) }
+    }.value
+    return Store(url: url, result: result)
+  }
+  private init(url: URL, result: Result<Library, Error>) {
     self.url = url
     do {
-      db = try Library.read(url)
+      db = try result.get()
       ready = true
     } catch { self.error = "보관함을 열 수 없습니다. 원본을 유지합니다. \(error.localizedDescription)" }
   }
@@ -147,7 +197,7 @@ struct Library: Codable {
     else { return false }
     var next = db
     next.notes[i].publication = expected.next
-    try next.write(url)
+    try writer.sync { try next.write(url) }
     db = next
     pending?.cancel()
     dirty = false
@@ -169,7 +219,7 @@ struct Library: Codable {
     next.notes[i].body = body
     next.notes[i].updated = Date()
     next.notes.append(child)
-    try next.write(url)
+    try writer.sync { try next.write(url) }
     db = next
     pending?.cancel()
     dirty = false
@@ -178,17 +228,40 @@ struct Library: Codable {
   }
   func schedule() {
     guard ready else { return }
-    dirty = true
+    revision &+= 1
+    if !dirty { dirty = true }
     pending?.cancel()
     pending = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-      self?.save()
+      self?.autosave()
+    }
+  }
+  func autosave() {
+    guard ready, dirty else { return }
+    let snapshot = db
+    let destination = url
+    let token = revision
+    writer.async { [weak self] in
+      let result = Result { try snapshot.write(destination) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, revision == token else { return }
+        switch result {
+        case .success:
+          dirty = false
+          error = ""
+        case .failure(let failure): error = "저장 실패 · \(failure.localizedDescription)"
+        }
+      }
     }
   }
   func save() {
     guard ready, dirty else { return }
+    pending?.cancel()
+    revision &+= 1
+    let snapshot = db
+    let destination = url
     do {
-      try db.write(url)
+      try writer.sync { try snapshot.write(destination) }
       dirty = false
       error = ""
     } catch { self.error = "저장 실패 · \(error.localizedDescription)" }

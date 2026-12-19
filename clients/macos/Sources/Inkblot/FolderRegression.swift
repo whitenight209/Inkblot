@@ -1,0 +1,80 @@
+#if DEBUG
+  import SwiftUI
+  extension Workspace {
+    static func folderFixture() -> Library {
+      var sample = Library()
+      sample.folders = (0..<16).map { Folder(name: "Group \($0)") }
+      let base = Calendar.current.startOfDay(for: Date()).addingTimeInterval(120)
+      let tail = String(repeating: "여기는 긴 본문입니다. 여러 줄을 포함합니다.\n", count: 18)
+
+      sample.smart = [Smart(name: "할 일", query: "", conditions: [.task])]
+      for (i, f) in sample.folders.enumerated() {
+        for j in 0..<(20 + i) {
+          let body = "# Group \(i) - \(j)\n- [ ] 내용 #확인\n두 번째 줄\n세 번째 줄\n" + (j == 0 ? "" : tail)
+          sample.notes.append(
+            Note(folder: f.id, body: body, updated: base.addingTimeInterval(-Double(j))))
+        }
+      }
+      return sample
+    }
+    @MainActor func folderRegression() async {
+      func tables(_ view: NSView) -> [NSTableView] {
+        if let t = view as? NSTableView { return [t] }
+        return view.subviews.flatMap { tables($0) }
+      }
+      guard isRegression else { exit(141) }
+      func pause(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+      let reopened = CommandLine.arguments.contains("--check-reload")
+      guard let root = controller.view?.window?.contentView,
+        let table = tables(root).first(where: { $0.numberOfRows > 40 })
+      else { exit(146) }
+      for _ in 0..<8 {
+        let before = table.numberOfRows
+        if before == db.notes.count + 1 { break }
+        table.scrollRowToVisible(before - 1)
+        for _ in 0..<40 {
+          await pause(25)
+          if table.numberOfRows > before { break }
+        }
+        NSLog("folder paging %d -> %d", before, table.numberOfRows)
+        guard table.numberOfRows > before else { exit(147) }
+      }
+      guard table.numberOfRows == db.notes.count + 1 else { exit(148) }
+      let folders = db.folders
+      guard folders.count == 16 else { exit(142) }
+      sidebarSelection.wrappedValue = .folder(folders[0].id)
+      await pause(650)
+      var times = [Double]()
+      for i in [1, 2, 3, 4, 5, 1, 2, 3, 4, 5] {
+        let start = ProcessInfo.processInfo.systemUptime
+        sidebarSelection.wrappedValue = .folder(folders[i].id)
+        let expected = "Group \(i) - 0"
+        while true {
+          await pause(2)
+          if let v = controller.view as? RichView, let w = v.window,
+            v.string.hasPrefix(expected), current?.folder == folders[i].id
+          {
+            w.displayIfNeeded()
+            let rows = tables(w.contentView!).map { $0.numberOfRows }
+            // Includes one header in the generated one-day folder.
+            guard rows.contains(21 + i) else { exit(145) }
+            break
+          }
+          if ProcessInfo.processInfo.systemUptime - start > 8 {
+            NSLog("folder timeout %d", i)
+            exit(143)
+          }
+        }
+        let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        times.append(ms)
+        guard results.count == 20 + i, results.first?.id == selection else { exit(144) }
+        NSLog("folder %d %.2f ms", i, ms)
+        await pause(60)
+      }
+      let sorted = times.sorted()
+      NSLog(
+        "Folder timing notes %d reload %d median %.2f ms max %.2f ms", db.notes.count,
+        reopened ? 1 : 0, (sorted[4] + sorted[5]) / 2, sorted[9])
+    }
+  }
+#endif

@@ -41,6 +41,10 @@
       guard isRegression else { return }
       func wait() async { try? await Task.sleep(for: .milliseconds(600)) }
       await wait()
+      if CommandLine.arguments.contains("--folders-only") {
+        await folderRegression()
+        exit(0)
+      }
       if CommandLine.arguments.contains("--long-only") {
         await longRegression(reopened: CommandLine.arguments.contains("--check-reload"))
         exit(0)

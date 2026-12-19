@@ -22,6 +22,16 @@ enum Session {
     guard demo != nil, store.loaded, !FileManager.default.fileExists(atPath: store.url.path) else {
       return
     }
+    #if DEBUG
+      if CommandLine.arguments.contains("--regression"),
+        CommandLine.arguments.contains("--folders-only"),
+        let demo, FileManager.default.fileExists(atPath: demo.appending(path: ".regression").path)
+      {
+        store.db = Workspace.folderFixture()
+        store.save()
+        return
+      }
+    #endif
     var db = Library()
     let work = Folder(name: "프로젝트")
     let travel = Folder(name: "여행")
