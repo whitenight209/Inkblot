@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 @MainActor class Delegate: NSObject, NSApplicationDelegate {
   static var store: Store?
+  func applicationWillTerminate(_ notification: Notification) { Updates.shared.finish() }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     Self.store?.save()
     if Self.store?.dirty == true {
@@ -17,6 +18,7 @@ import UniformTypeIdentifiers
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 @main struct Inkblot: App {
+  @StateObject private var updates = Updates.shared
   @NSApplicationDelegateAdaptor(Delegate.self) var delegate
   @State private var store: Store?
   var body: some Scene {
@@ -39,11 +41,18 @@ import UniformTypeIdentifiers
               Session.seed(loaded)
               Delegate.store = loaded
               store = loaded
+              updates.start()
             }
         }
       }.defaultAppStorage(Session.preferences).frame(minWidth: 850, minHeight: 500)
     }.defaultSize(width: 1160, height: 740)
       .commands {
+        CommandGroup(after: .appInfo) {
+          Button(updates.busy ? "업데이트 확인 중…" : updates.status) { updates.check(manual: true) }
+            .disabled(updates.busy || Session.demo != nil)
+          Toggle("자동 다운로드 및 종료 시 설치", isOn: $updates.automatic)
+            .disabled(updates.busy || Session.demo != nil)
+        }
         CommandGroup(replacing: .newItem) {
           ForEach(Action.file, id: \.self) { item in item.button }
         }

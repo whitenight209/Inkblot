@@ -1,6 +1,6 @@
 # Inkblot
 
-[0.0.2 릴리스 노트](RELEASE-0.0.2.md) · [Known Issues](../../KNOWN_ISSUES.md)
+[0.0.3 릴리스 노트](RELEASE-0.0.3.md) · [Known Issues](../../KNOWN_ISSUES.md)
 
 SwiftUI와 AppKit으로 만든 macOS 14 이상용 로컬 Markdown 메모 앱입니다. macOS 26.6.2와 Xcode의 Swift 6.2.4, Apple Silicon에서 빌드했습니다. Swift 패키지에 외부 의존성이 없습니다.
 
@@ -117,3 +117,14 @@ Swift Testing에서 기존 형식 읽기, 검색, 자동 저장, 하위 폴더, 
 - 다른 앱의 렌더링이나 자동 복원을 보장하지 않습니다. 재가져오기는 UTF-8 본문을 가져옵니다. 옆 폴더 파일을 자동으로 읽거나 앱 전용 카드를 모두 복원하지 않습니다. 백업은 Library.json, Assets, Videos를 보관하세요.
 
 검증 절차와 지원 범위는 [검증 기록](ACCEPTANCE.md)을 참고하세요.
+
+## 자체 업데이트 배포
+
+[사용 방법](RELEASE-0.0.3.md)을 참고하세요. GitHub 최신 정식 릴리즈에 정확한 버전 태그와 ZIP, 분리 서명, SHA256SUMS를 함께 게시합니다. 초안에 파일을 모두 올린 뒤 공개하세요. 빌드 번호와 버전을 올리고 앱의 최종 서명과 ZIP 생성까지 끝낸 후 배포 전용 키로 서명합니다.
+
+```sh
+swift Tools/SignUpdate.swift "$KEY" "$ZIP"
+INKBLOT_UPDATE_TEST_ZIP="$ZIP" INKBLOT_UPDATE_TEST_VERSION="$VERSION" swift test --filter UpdateTests
+```
+
+KEY는 체크아웃 외부의 비밀 키 경로입니다. ZIP은 Inkblot-버전-macOS-arm64.zip의 절대 경로이며 VERSION은 v를 제외한 숫자 세 부분입니다. 키와 키 백업은 공개 저장소나 릴리즈에 넣지 마세요. 새 키를 생성하면 기존 설치본은 새 서명을 신뢰하지 않습니다. 게시 후 INKBLOT_UPDATE_TEST_LIVE=1을 추가하면 최신 공개 자산을 직접 받아 대조합니다.
