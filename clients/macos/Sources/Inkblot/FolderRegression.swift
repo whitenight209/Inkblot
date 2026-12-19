@@ -44,6 +44,15 @@
         let fast = results[2]
         NSLog("Slow %@ fast %@", slow.title, fast.title)
         let start = ProcessInfo.processInfo.systemUptime
+        weak var slowPanel: OpeningIndicator?
+        OpeningIndicator.onDisplay = { panel in
+          if table.selectedRow == 2 && selection == slow.id {
+            slowPanel = panel
+            NSLog(
+              "Slow selected + progress %.2f ms",
+              (ProcessInfo.processInfo.systemUptime - start) * 1000)
+          }
+        }
         table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
         await pause(120)
         NSLog(
@@ -51,7 +60,9 @@
           (controller.view as? RichView)?.preparing == true ? 1 : 0,
           controller.view?.isEditable == true ? 1 : 0, selection == slow.id ? 1 : 0,
           table.selectedRow)
-        guard let pending = controller.view as? RichView, pending.preparing,
+        OpeningIndicator.onDisplay = nil
+        guard slowPanel?.visibleAndCentered == true, let pending = controller.view as? RichView,
+          pending.string.isEmpty, pending.preparing,
           !pending.isEditable, selection == slow.id, table.selectedRow == 2
         else { exit(153) }
         table.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
@@ -62,7 +73,8 @@
           await pause(5)
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - start
-        guard elapsed < 0.65, selection == fast.id, let editor = controller.view as? RichView,
+        guard slowPanel?.window == nil, elapsed < 0.65, selection == fast.id,
+          let editor = controller.view as? RichView,
           editor.document.source == fast.body, editor.isEditable
         else { exit(154) }
         NSLog("Async ready in %.1f ms during 650ms load", elapsed * 1000)
@@ -113,6 +125,15 @@
           window.makeFirstResponder(focus ? controller.view : nil)
           await pause(55)
           let start = ProcessInfo.processInfo.systemUptime
+          var progress: Double?
+          OpeningIndicator.onDisplay = { panel in
+            guard table.selectedRow == row, selection == target.id, panel.window === window,
+              panel.visibleAndCentered, panel.visibleRect.width > 200,
+              panel.visibleRect.height > 100, let editor = controller.view as? RichView,
+              editor.preparing, !editor.isEditable, editor.string.isEmpty
+            else { exit(161) }
+            progress = ProcessInfo.processInfo.systemUptime - start
+          }
           table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
           let dispatch = ProcessInfo.processInfo.systemUptime - start
           while selection != target.id
@@ -125,6 +146,11 @@
             await pause(1)
           }
           window.displayIfNeeded()
+          OpeningIndicator.onDisplay = nil
+          guard let progress else { exit(162) }
+          NSLog(
+            "Selected row %d progress %.2f ms cached %d", row, progress * 1000,
+            controller.cache.lookup(target.body) == nil ? 0 : 1)
           let end = ProcessInfo.processInfo.systemUptime
           guard let editor = controller.view as? RichView, table.selectedRow == row else {
             exit(151)

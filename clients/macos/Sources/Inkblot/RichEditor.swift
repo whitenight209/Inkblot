@@ -243,14 +243,14 @@ import SwiftUI
   private var opening: Task<Void, Never>?
   private var openingSource: String?
   private var openingSize: CGFloat = 15
-  private var indicator: NSProgressIndicator?
+  private var indicator: OpeningIndicator?
   var preparing: Bool { opening != nil }
 
   func cancelOpen() {
     opening?.cancel()
     opening = nil
     openingSource = nil
-    indicator?.removeFromSuperview()
+    indicator?.cancel()
     indicator = nil
   }
 
@@ -265,33 +265,37 @@ import SwiftUI
       load(source, size: size)
       return
     }
-    if let document = controller.cache.lookup(source) {
-      isEditable = true
-      load(source, size: size, prepared: document)
-      return
-    }
     isEditable = false
     openingSource = source
+    if let scroll = enclosingScrollView {
+      let panel = OpeningIndicator(frame: scroll.bounds)
+      scroll.addSubview(panel, positioned: .above, relativeTo: nil)
+      panel.frame = scroll.bounds
+      indicator = panel
+    }
+    let cached = controller.cache.lookup(source)
     opening = Task { [weak self, weak controller] in
-      let delayed = Task { [weak self] in
-        do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-        guard !Task.isCancelled, let self else { return }
-        let spinner = NSProgressIndicator(frame: NSRect(x: 24, y: 12, width: 18, height: 18))
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        self.addSubview(spinner)
-        self.indicator = spinner
-        spinner.startAnimation(nil)
+      let projection: RichDocument
+      if let cached {
+        projection = cached
+      } else {
+        guard let result = await DocumentWork.run({ PreparedBody(source) }) else { return }
+        projection = result.document
       }
-      defer { delayed.cancel() }
-      guard let result = await DocumentWork.run({ PreparedBody(source) }),
-        !Task.isCancelled, let self, controller?.view === self,
-        self.openingSource?.utf8.elementsEqual(source.utf8) == true
-      else { return }
-      self.opening = nil
-      self.cancelOpen()
-      self.load(source, size: self.openingSize, prepared: result.document)
-      self.isEditable = true
+      guard !Task.isCancelled, let self else { return }
+      let panel = self.indicator
+      let finish = { [weak self, weak controller, weak panel] in
+        guard let self, controller?.view === self, self.indicator === panel,
+          self.openingSource?.utf8.elementsEqual(source.utf8) == true
+        else { return }
+        self.opening = nil
+        self.openingSource = nil
+        self.load(source, size: self.openingSize, prepared: projection)
+        self.isEditable = true
+        self.indicator?.cancel()
+        self.indicator = nil
+      }
+      if let panel { panel.afterDisplay(finish) } else { finish() }
     }
   }
 
@@ -639,6 +643,15 @@ import SwiftUI
   }
 }
 
+private final class EditorScroll: NSScrollView {
+  override func layout() {
+    super.layout()
+    for case let panel as OpeningIndicator in subviews where panel.frame != bounds {
+      panel.frame = bounds
+    }
+  }
+}
+
 struct RichEditor: NSViewRepresentable {
   @Binding var text: String
   let controller: TextController
@@ -646,7 +659,7 @@ struct RichEditor: NSViewRepresentable {
   let table: (Block) -> Void
   let unsupported: () -> Void
   func makeNSView(context: Context) -> NSScrollView {
-    let scroll = NSScrollView()
+    let scroll = EditorScroll()
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     let v = RichView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))

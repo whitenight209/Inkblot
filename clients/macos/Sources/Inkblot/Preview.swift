@@ -69,14 +69,16 @@ struct Preview: View {
   let size: CGFloat
   let locked: Bool
   @State private var prepared: PreparedPreview?
+  @State private var displayedProgress = false
   var body: some View {
     let source = text
     Group {
-      if let prepared {
+      if displayedProgress, let prepared {
         PreviewContent(text: $text, size: size, locked: locked, prepared: prepared)
           .disabled(!prepared.source.utf8.elementsEqual(source.utf8))
       } else {
-        ProgressView("미리보기 준비 중…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        PreviewOpeningIndicator { displayedProgress = true }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
     .task(id: DocumentVersion(source: source)) {
