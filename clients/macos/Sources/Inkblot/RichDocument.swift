@@ -14,8 +14,11 @@ struct Inline {
     NSAttributedString(string: text, attributes: [key: bits])
   }
   // A stack lets bold and italic share delimiters (***both***).
+  static func hasMarkers(_ s: String) -> Bool {
+    s.utf8.contains { $0 == 42 || $0 == 60 || $0 == 126 || $0 == 61 || $0 == 96 }
+  }
   static func decode(_ s: String) -> NSAttributedString? {
-    if !s.utf8.contains(where: { $0 == 42 || $0 == 60 || $0 == 126 || $0 == 61 || $0 == 96 }) {
+    if !hasMarkers(s) {
       return span(s)
     }
     let out = NSMutableAttributedString(string: "")
@@ -92,6 +95,7 @@ struct RichRow {
   var prefix = ""
   var label = ""
   var content: NSAttributedString
+  private(set) var plain = false
   var literal = false
   var table: Block?
   var embed: Embed?
@@ -133,6 +137,15 @@ struct RichRow {
       || raw.hasPrefix("~~~") || raw == "---"
     {
       self.literal = true
+      return
+    }
+    // Ordinary body lines already have a zero-style span. Only parse a list
+    // prefix or inline styles when one of their opening bytes is present.
+    let first = raw.utf8.first ?? 0
+    let possibleList = first == 45 || first == 42 || first == 43 || first == 62
+      || (48...57).contains(first)
+    if !possibleList && !Inline.hasMarkers(raw) {
+      plain = true
       return
     }
     if let m = raw.firstMatch(of: /^([-*+] (?:\[[xX ]\] )?|[0-9]+\. |> )/) {
@@ -227,7 +240,14 @@ struct RichDocument {
       with: row.label + row.content.string)
     return next
   }
-  func index(_ offset: Int) -> Int { rows.lastIndex { $0.start <= offset } ?? 0 }
+  func index(_ offset: Int) -> Int {
+    var low = 0, high = rows.count
+    while low < high {
+      let mid = low + (high - low) / 2
+      if rows[mid].start <= offset { low = mid + 1 } else { high = mid }
+    }
+    return max(0, low - 1)
+  }
   func replacing(_ range: ClosedRange<Int>, with values: [String]) -> String {
     var raw = rows.map(\.source)
     raw.replaceSubrange(range, with: values)

@@ -93,3 +93,27 @@ extension NoteListIndexTests {
     }
   }
 }
+
+extension NoteListIndexTests {
+  @Test func sectionReuse() {
+    var db = Library()
+    let f = UUID()
+    db.notes = [Note(folder: f, body: "one"), Note(folder: f, body: "two")]
+    let index = NoteListIndex()
+    var calls = 0
+    func groups(_ query: String) -> [NoteListIndex.Section] {
+      index.refresh(db)
+      let notes = index.results(.all, query: query, alphabetical: false)
+      return index.sections(for: notes.prefix(80)) { n in
+        calls += 1
+        return n.pinned ? "pin" : "normal"
+      }
+    }
+    #expect(groups("one").first?.notes.first?.body == "one")
+    #expect(groups("one").count == 1 && calls == 1)
+    #expect(groups("two").first?.notes.first?.body == "two")
+    db.notes[1].pinned = true
+    index.invalidate()
+    #expect(groups("two").first?.name == "pin")
+  }
+}

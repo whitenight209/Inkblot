@@ -254,6 +254,11 @@ struct Workspace: View {
         }
       }
     }.listStyle(.sidebar)
+      .contextMenu(forSelectionType: Scope.self) { keys in
+        if case .folder(let id) = keys.first, let folder = db.folders.first(where: { $0.id == id }) {
+          folderActions(folder)
+        }
+      }
       .toolbar {
         ToolbarItem {
           Button("새로운 폴더", systemImage: "folder.badge.plus") { folderDialog() }.help("새로운 폴더")
@@ -287,11 +292,7 @@ struct Workspace: View {
       guard nextPage.contains(id), visibleRows <= limit else { return }
       visibleRows = limit + 80
     }
-    let sections = displayed.reduce(into: [(name: String, notes: [Note])]()) { groups, note in
-      let key = group(note)
-      if groups.last?.name != key { groups.append((key, [])) }
-      groups[groups.count - 1].notes.append(note)
-    }
+    let sections = store.listings.sections(for: displayed, group: group)
     return Group {
       if gallery {
         ScrollView {
@@ -318,14 +319,17 @@ struct Workspace: View {
           ForEach(sections, id: \.name) { section in
             Section(section.name) {
               ForEach(section.notes) { n in
-                card(n).tag(n.id).contextMenu { actions(n) }.draggable(n.id.uuidString)
+                card(n).tag(n.id).draggable(n.id.uuidString)
                   .onAppear { revealMore(n.id) }
               }
             }
           }
           // Restoration can move the same selected ID across sections during an AppKit selection callback.
           // Only Trash needs a separate list. Keep the table alive between ordinary folders.
-        }.id(scope == .trash).listStyle(.inset).onDeleteCommand {
+        }.id(scope == .trash).listStyle(.inset)
+        .contextMenu(forSelectionType: UUID.self) { ids in
+          if let id = ids.first, let note = db.notes.first(where: { $0.id == id }) { actions(note) }
+        }.onDeleteCommand {
           if let current { delete(current) }
         }
       }

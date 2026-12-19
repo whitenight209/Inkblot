@@ -12,6 +12,22 @@ final class NoteListIndex {
   private var groups = [Scope: [Note]]()
   private var rules = [Smart]()
   private var lastQuery: (scope: Scope, text: String, alphabetical: Bool, notes: [Note])?
+  typealias Section = (name: String, notes: [Note])
+  private var grouped: (count: Int, sections: [Section])?
+  // Only the visible prefix of the current results is grouped. Selection alone
+  // does not change the query, calendar day or visible row count.
+  func sections(for prefix: ArraySlice<Note>, group: (Note) -> String) -> [Section] {
+    if let grouped, grouped.count == prefix.count { return grouped.sections }
+    var sections = [Section]()
+    for note in prefix {
+      let key = group(note)
+      if sections.last?.name != key { sections.append((key, [])) }
+      sections[sections.count - 1].notes.append(note)
+    }
+    grouped = (prefix.count, sections)
+    return sections
+  }
+
   private var day: DateInterval?
   private var zone: TimeZone?
   private(set) var tags = [String]()
@@ -35,6 +51,7 @@ final class NoteListIndex {
     var fresh = [UUID: Membership]()
     var activeTags = Set<String>()
     groups.removeAll(keepingCapacity: true)
+    grouped = nil
     lastQuery = nil
     for note in db.notes {
       if note.deleted != nil {
@@ -92,6 +109,7 @@ final class NoteListIndex {
       candidates = groups[scope] ?? []
     }
     let notes = Library.ordered(candidates, alphabetical: alphabetical)
+    grouped = nil
     lastQuery = (scope, query, alphabetical, notes)
     return notes
   }

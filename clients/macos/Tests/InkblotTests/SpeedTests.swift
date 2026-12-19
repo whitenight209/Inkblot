@@ -115,3 +115,21 @@ extension SpeedTests {
     }
   }
 }
+
+extension SpeedTests {
+  @Test func consecutivePlainRows() {
+    let doc = RichDocument("# 제목\n한글🙂\nplain\n\n**굵게**\n- [x] 확인\n마지막\n")
+    let all = doc.display(15)
+    #expect(all.string == doc.visible)
+    for i in doc.rows.indices {
+      let row = doc.rows[i]
+      let single = doc.display(15, only: i)
+      #expect(
+        all.attributedSubstring(from: NSRange(location: row.start, length: single.length)).isEqual(
+          to: single))
+      for offset in row.start...row.end { #expect(doc.index(offset) == i) }
+    }
+    #expect(doc.index(-1) == 0)
+    #expect(doc.index(doc.length + 1) == doc.rows.count - 1)
+  }
+}

@@ -52,7 +52,7 @@ struct UpdateTests {
       let info = try #require(latest)
       #expect(info.version == version)
       let ready = try await UpdateFeed.prepare(info)
-      #expect(ready.zip == zip)
+      #expect(ready.zip.elementsEqual(zip))
     }
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(

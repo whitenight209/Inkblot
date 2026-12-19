@@ -6,8 +6,27 @@ import SwiftUI
     -> NSAttributedString
   {
     let value = NSMutableAttributedString(string: "")
+    // Append adjacent unstyled paragraphs as one run, including their newlines.
+    var plain = ""
+    func flushPlain() {
+      guard !plain.isEmpty else { return }
+      let style = NSMutableParagraphStyle()
+      style.lineSpacing = 4
+      style.paragraphSpacing = 4
+      value.append(NSAttributedString(string: plain, attributes: [
+        .paragraphStyle: style, .foregroundColor: NSColor.labelColor,
+        .font: NSFont.systemFont(ofSize: size, weight: .regular),
+      ]))
+      plain = ""
+    }
     for i in line.map({ $0..<($0 + 1) }) ?? rows.indices {
       let row = rows[i]
+      if row.plain {
+        plain += row.source
+        if i + 1 < rows.count { plain += "\n" }
+        continue
+      }
+      flushPlain()
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineSpacing = 4
       paragraph.paragraphSpacing = 4
@@ -66,6 +85,7 @@ import SwiftUI
       value.append(body)
       if i + 1 < rows.count { value.append(NSAttributedString(string: "\n", attributes: base)) }
     }
+    flushPlain()
     return value
   }
 }

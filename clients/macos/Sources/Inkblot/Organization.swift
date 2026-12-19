@@ -93,9 +93,16 @@ extension Library {
   }
   func path(_ f: Folder) -> String { (ancestors(f.id) + [f]).map(\.name).joined(separator: " › ") }
   func descendantsList(_ parent: UUID? = nil, hidden: Set<UUID> = []) -> [Folder] {
-    folders.filter { $0.parent == parent }.flatMap { f in
-      [f] + (hidden.contains(f.id) ? [] : descendantsList(f.id, hidden: hidden))
+    let children = Dictionary(grouping: folders, by: \.parent)
+    var result = [Folder]()
+    var pending = Array((children[parent] ?? []).reversed())
+    while let folder = pending.popLast() {
+      result.append(folder)
+      if !hidden.contains(folder.id), let nested = children[folder.id] {
+        pending.append(contentsOf: nested.reversed())
+      }
     }
+    return result
   }
   @discardableResult mutating func reparent(_ id: UUID, to parent: UUID?) -> Bool {
     guard let i = folders.firstIndex(where: { $0.id == id }), i != 0 else { return false }
@@ -131,34 +138,35 @@ extension Workspace {
       Label(f.name, systemImage: "folder")
     }.padding(.leading, CGFloat(min(db.ancestors(f.id).count, 6)) * 13)
       .badge(store.listings.count(.folder(f.id))).tag(Scope.folder(f.id)).help(db.path(f))
-      .contextMenu {
-        Button("새로운 하위 폴더…") { folderDialog(parent: f.id) }
-        Button("이름 변경…") { folderDialog(folder: f) }
-        if f.id != db.folders.first?.id {
-          Menu("폴더 이동") {
-            Button("최상위") { store.db.reparent(f.id, to: nil) }
-            ForEach(
-              db.descendantsList().filter { $0.id != f.id && !db.ancestors($0.id).contains(f) }
-            ) { dest in
-              Button(db.path(dest)) {
-                store.db.reparent(f.id, to: dest.id)
-                collapsed.subtract((db.ancestors(dest.id) + [dest]).map(\.id))
-              }
-            }
-          }
-          Button("폴더 삭제…") {
-            if confirm("‘\(f.name)’ 폴더를 삭제하겠습니까?", "메모는 기본 폴더로, 하위 폴더는 한 단계 위로 이동합니다.") {
-              store.db.removeFolder(f.id)
-              scope = .all
-            }
-          }
-        }
-      }.dropDestination(for: String.self) { values, _ in
+      .dropDestination(for: String.self) { values, _ in
         guard let value = values.first, let id = UUID(uuidString: value),
           db.notes.contains(where: { $0.id == id })
         else { return false }
         move(id, to: f.id)
         return true
       }
+  }
+  @ViewBuilder func folderActions(_ f: Folder) -> some View {
+    Button("새로운 하위 폴더…") { folderDialog(parent: f.id) }
+    Button("이름 변경…") { folderDialog(folder: f) }
+    if f.id != db.folders.first?.id {
+      Menu("폴더 이동") {
+        Button("최상위") { store.db.reparent(f.id, to: nil) }
+        ForEach(
+          db.descendantsList().filter { $0.id != f.id && !db.ancestors($0.id).contains(f) }
+        ) { dest in
+          Button(db.path(dest)) {
+            store.db.reparent(f.id, to: dest.id)
+            collapsed.subtract((db.ancestors(dest.id) + [dest]).map(\.id))
+          }
+        }
+      }
+      Button("폴더 삭제…") {
+        if confirm("‘\(f.name)’ 폴더를 삭제하겠습니까?", "메모는 기본 폴더로, 하위 폴더는 한 단계 위로 이동합니다.") {
+          store.db.removeFolder(f.id)
+          scope = .all
+        }
+      }
+    }
   }
 }

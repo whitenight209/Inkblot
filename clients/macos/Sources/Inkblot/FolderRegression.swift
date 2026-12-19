@@ -28,6 +28,56 @@
       guard let root = controller.view?.window?.contentView,
         let table = tables(root).first(where: { $0.numberOfRows > 40 })
       else { exit(146) }
+      if CommandLine.arguments.contains("--selection-only") {
+        guard let window = table.window else { exit(149) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        await pause(250)
+        func click(_ view: NSView, _ p: NSPoint) {
+          let location = view.convert(p, to: nil)
+          func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(
+              with: type, location: location, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+          }
+          NSApp.postEvent(event(.leftMouseUp), atStart: true)
+          view.mouseDown(with: event(.leftMouseDown))
+        }
+        for i in 0..<12 {
+          let row = 2 + i % 4
+          let target = results[row - 1]
+          let focus = i % 2 == 1
+          window.makeFirstResponder(focus ? controller.view : nil)
+          await pause(55)
+          let start = ProcessInfo.processInfo.systemUptime
+          table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+          let dispatch = ProcessInfo.processInfo.systemUptime - start
+          while selection != target.id
+            || (controller.view as? RichView)?.document.source != target.body
+          {
+            if ProcessInfo.processInfo.systemUptime - start > 3 {
+              NSLog("selection timeout row %d got %d", row, table.selectedRow)
+              exit(150)
+            }
+            await pause(1)
+          }
+          window.displayIfNeeded()
+          let end = ProcessInfo.processInfo.systemUptime
+          guard let editor = controller.view as? RichView, table.selectedRow == row else {
+            exit(151)
+          }
+          window.makeFirstResponder(editor)
+          click(editor, NSPoint(x: 80, y: 23))
+          await pause(1)
+          window.displayIfNeeded()
+          NSLog(
+            "select focus %d dispatch %.2f ready %.2f caret %.2f", focus ? 1 : 0, dispatch * 1000,
+            (end - start) * 1000, (ProcessInfo.processInfo.systemUptime - end) * 1000)
+          guard window.firstResponder === editor else { exit(152) }
+        }
+        return
+      }
       for _ in 0..<8 {
         let before = table.numberOfRows
         if before == db.notes.count + 1 { break }
