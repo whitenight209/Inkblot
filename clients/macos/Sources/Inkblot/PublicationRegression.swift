@@ -8,8 +8,6 @@
     static weak var video: Playback?
     static var table = false
     static var checklist = false
-    static var cancel = false
-    static var alerts = 0
     static func reset() {
       mounted.removeAll()
       video = nil
@@ -19,15 +17,6 @@
   }
 
   extension Workspace {
-    @MainActor func respondToStatusAlert(_ alert: NSAlert) {
-      PublicationProbe.alerts += 1
-      let timer = Timer(timeInterval: 0.18, repeats: false) { _ in
-        MainActor.assumeIsolated {
-          alert.buttons[PublicationProbe.cancel ? 1 : 0].performClick(nil)
-        }
-      }
-      RunLoop.main.add(timer, forMode: .modalPanel)
-    }
     @MainActor func publicationRegression(reopened: Bool) async {
       guard isRegression, let dir = Session.demo else { exit(70) }
       func wait() async { try? await Task.sleep(for: .milliseconds(480)) }
@@ -72,7 +61,7 @@
         mode = .source
         await wait()
         requestTransition(other)
-        check(PublicationProbe.alerts == 0 && !editable, "source publishes immediately")
+        check(NSApp.modalWindow == nil && !editable, "source publishes immediately")
         await wait()
         create(body: "독립 초안")
         await wait()
@@ -86,7 +75,7 @@
         editor.setSelectedRange(NSRange(location: 0, length: 0))
         editor.insertText("최신 ", replacementRange: editor.selectedRange())
         requestTransition(n)
-        check(PublicationProbe.alerts == 0 && !editable, "no publication confirmation")
+        check(NSApp.modalWindow == nil && !editable, "no publication confirmation")
         await wait()
         guard let saved = current else { exit(75) }
         check(
@@ -105,17 +94,17 @@
         check(
           current == saved && !store.dirty && !editable && controller.embedRequest == nil,
           "stale edits, attachments and shortcuts blocked")
-        PublicationProbe.cancel = true
         requestTransition(saved)
-        check(PublicationProbe.alerts == 1 && current == saved && !editable, "cancel keeps published")
-        PublicationProbe.cancel = false
-        requestTransition(saved)
-        check(PublicationProbe.alerts == 2, "resume requires confirmation")
+        check(editable && current?.status == .draft && NSApp.modalWindow == nil,
+          "resume immediately without confirmation")
         await wait()
-        check(current?.canEdit == true && controller.view is RichView, "resume editing")
-        guard let editing = current else { exit(76) }
+        guard let editing = current, let resumed = controller.view as? RichView else { exit(76) }
+        check(resumed.window?.firstResponder === resumed && editing.body == saved.body,
+          "live editor focused with original body")
+        resumed.setSelectedRange(NSRange(location: ("최신 발행 검사" as NSString).length, length: 0))
+        resumed.insertText(" 수정", replacementRange: resumed.selectedRange())
         requestTransition(editing)
-        check(PublicationProbe.alerts == 2 && !editable, "republish immediately")
+        check(NSApp.modalWindow == nil && !editable, "republish immediately")
         await wait()
       } else {
         guard let d = db.notes.first(where: { $0.body.contains("독립 초안") }),
@@ -139,7 +128,7 @@
       guard let published = current else { exit(79) }
       check(
         published.status == .published && !editable && published.attachments == [attachment]
-          && published.body.contains("- [x] 유지"), "published status, checklist and attachment")
+          && published.body.hasPrefix("# 최신 발행 검사 수정") && published.body.contains("- [x] 유지"), "published status, checklist and attachment")
       check(
         find(root, RichView.self) == nil && find(root, SourceTextView.self) == nil,
         "no active editor")

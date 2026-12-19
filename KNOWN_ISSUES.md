@@ -1,4 +1,4 @@
-# Inkblot 0.0.3 Known Issues
+# Inkblot 0.0.4 Known Issues
 
 ## 확인된 동작과 불편 사항
 

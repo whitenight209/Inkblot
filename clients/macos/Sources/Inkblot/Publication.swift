@@ -35,7 +35,7 @@ extension Workspace {
       Spacer(minLength: 2)
       if n.deleted == nil {
         Button(
-          status == .draft ? "게시" : "편집으로 전환…",
+          status == .draft ? "게시" : "편집으로 전환",
           systemImage: status == .draft ? "checkmark.seal" : "square.and.pencil"
         ) {
           requestTransition(n)
@@ -51,17 +51,6 @@ extension Workspace {
     else { return }
     if let editor = controller.view, editor.hasMarkedText() { editor.unmarkText() }
     let publish = n.status == .draft
-    if !publish {
-      let alert = NSAlert()
-      alert.messageText = "‘\(n.title.prefix(45))’ 메모를 다시 편집할까요?"
-      alert.informativeText = "게시 상태가 해제되고 라이브 편집기가 열립니다. 내용과 첨부 파일은 유지됩니다."
-      alert.addButton(withTitle: "편집으로 전환")
-      alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
-      #if DEBUG
-        if isRegression { respondToStatusAlert(alert) }
-      #endif
-      guard alert.runModal() == .alertFirstButtonReturn, selection == n.id else { return }
-    }
     do {
       guard try store.transition(n.id, from: n.status) else { return }
       showFormat = false

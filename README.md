@@ -6,7 +6,7 @@ Markdown을 입력하면서 같은 화면에서 서식을 확인하는 로컬 �
 
 ## macOS 클라이언트
 
-[사용법과 기능](clients/macos/README.md) · [Known Issues](KNOWN_ISSUES.md) · [0.0.3 릴리스 노트](clients/macos/RELEASE-0.0.3.md) · [검증 기록](clients/macos/ACCEPTANCE.md)
+[사용법과 기능](clients/macos/README.md) · [Known Issues](KNOWN_ISSUES.md) · [0.0.4 릴리스 노트](clients/macos/RELEASE-0.0.4.md) · [검증 기록](clients/macos/ACCEPTANCE.md)
 
 macOS 14 이상과 Swift 5.9 이상을 지원하는 Xcode 도구가 필요합니다. Swift 패키지에 외부 의존성은 없습니다. Apple Silicon에서 빌드와 실행을 확인했습니다.
 
