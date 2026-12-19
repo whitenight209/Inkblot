@@ -124,7 +124,19 @@
           let focus = i % 2 == 1
           window.makeFirstResponder(focus ? controller.view : nil)
           await pause(55)
+          let cached = controller.cache.lookup(target.body) != nil
+          let rect = table.rect(ofRow: row)
+          guard
+            let nativeRow = table.rowView(atRow: row, makeIfNecessary: true) as? NoteSelectionRow
+          else { exit(163) }
+          var paint: Double?
           let start = ProcessInfo.processInfo.systemUptime
+          nativeRow.selectionDrawn = {
+            if paint == nil {
+              guard selection != target.id, table.selectedRow == row else { exit(164) }
+              paint = ProcessInfo.processInfo.systemUptime - start
+            }
+          }
           var progress: Double?
           OpeningIndicator.onDisplay = { panel in
             guard table.selectedRow == row, selection == target.id, panel.window === window,
@@ -134,7 +146,7 @@
             else { exit(161) }
             progress = ProcessInfo.processInfo.systemUptime - start
           }
-          table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+          click(table, NSPoint(x: rect.midX, y: rect.midY))
           let dispatch = ProcessInfo.processInfo.systemUptime - start
           while selection != target.id
             || (controller.view as? RichView)?.document.source != target.body
@@ -147,10 +159,9 @@
           }
           window.displayIfNeeded()
           OpeningIndicator.onDisplay = nil
-          guard let progress else { exit(162) }
-          NSLog(
-            "Selected row %d progress %.2f ms cached %d", row, progress * 1000,
-            controller.cache.lookup(target.body) == nil ? 0 : 1)
+          nativeRow.selectionDrawn = nil
+          guard let paint, cached == (progress == nil) else { exit(162) }
+          NSLog("Native selection %d paint %.2f ms cached %d", row, paint * 1000, cached ? 1 : 0)
           let end = ProcessInfo.processInfo.systemUptime
           guard let editor = controller.view as? RichView, table.selectedRow == row else {
             exit(151)
@@ -164,6 +175,42 @@
             (end - start) * 1000, (ProcessInfo.processInfo.systemUptime - end) * 1000)
           guard window.firstResponder === editor else { exit(152) }
         }
+        guard let native = table as? NotesTable else { exit(165) }
+        window.makeFirstResponder(table)
+        let down = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil,
+          characters: "\u{f701}", charactersIgnoringModifiers: "\u{f701}", isARepeat: false,
+          keyCode: 125)!
+        native.keyDown(with: down)
+        await pause(170)
+        guard table.selectedRow == 6, selection == results[5].id else { exit(166) }
+        let rect = table.rect(ofRow: 3)
+        let event = NSEvent.mouseEvent(
+          with: .rightMouseDown,
+          location: table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil),
+          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        guard let menu = table.menu(for: event), menu.item(withTitle: "메모 고정") != nil,
+          menu.item(withTitle: "다음으로 이동")?.submenu?.items.count == db.folders.count,
+          let payload = native.tableView(table, pasteboardWriterForRow: 3) as? NSString,
+          payload as String == results[2].id.uuidString,
+          let cell = table.view(atColumn: 0, row: 3, makeIfNecessary: false),
+          cell.bounds.width > 155,
+          cell.subviews.compactMap({ $0 as? NSTextField }).contains(where: {
+            $0.stringValue == results[2].title && $0.frame.width > 80
+          })
+        else { exit(167) }
+        for row in [2, 3, 4] {
+          table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        await pause(200)
+        guard table.selectedRow == 4, selection == results[3].id,
+          (controller.view as? RichView)?.document.source == results[3].body
+        else { exit(168) }
+        NSLog("Native keyboard, menu, cell width, drag payload and latest selection OK")
         return
       }
       for _ in 0..<8 {

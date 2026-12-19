@@ -265,6 +265,11 @@ import SwiftUI
       load(source, size: size)
       return
     }
+    if let cached = controller.cache.lookup(source) {
+      isEditable = true
+      load(source, size: size, prepared: cached)
+      return
+    }
     isEditable = false
     openingSource = source
     if let scroll = enclosingScrollView {
@@ -273,15 +278,9 @@ import SwiftUI
       panel.frame = scroll.bounds
       indicator = panel
     }
-    let cached = controller.cache.lookup(source)
     opening = Task { [weak self, weak controller] in
-      let projection: RichDocument
-      if let cached {
-        projection = cached
-      } else {
-        guard let result = await DocumentWork.run({ PreparedBody(source) }) else { return }
-        projection = result.document
-      }
+      guard let result = await DocumentWork.run({ PreparedBody(source) }) else { return }
+      let projection = result.document
       guard !Task.isCancelled, let self else { return }
       let panel = self.indicator
       let finish = { [weak self, weak controller, weak panel] in

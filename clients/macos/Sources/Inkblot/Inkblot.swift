@@ -313,10 +313,6 @@ struct Workspace: View {
     if days < 30 { return "지난 30일" }
     return date.formatted(.dateTime.year().month(.wide))
   }
-  private struct ListIdentity: Hashable {
-    let trash: Bool
-    let searching: Bool
-  }
   var listing: some View {
     let notes = results
     let limit = max(visibleRows, (notes.firstIndex { $0.id == selection } ?? 0) + 1)
@@ -351,25 +347,9 @@ struct Workspace: View {
           }.padding()
         }
       } else {
-        List(selection: $selection) {
-          ForEach(sections, id: \.name) { section in
-            Section(section.name) {
-              ForEach(section.notes) { n in
-                card(n).tag(n.id).draggable(n.id.uuidString)
-                  .onAppear { revealMore(n.id) }
-              }
-            }
-          }
-          // Restoration can move the same selected ID across sections during an AppKit selection callback.
-          // Isolate search and Trash transitions, but keep the same table for folder changes.
-        }.id(ListIdentity(trash: scope == .trash, searching: searchRequest != nil)).listStyle(
-          .inset
-        )
-        .contextMenu(forSelectionType: UUID.self) { ids in
-          if let id = ids.first, let note = db.notes.first(where: { $0.id == id }) { actions(note) }
-        }.onDeleteCommand {
-          if let current { delete(current) }
-        }
+        NativeNoteList(
+          workspace: self, sections: sections, showFolder: scope == .all || !query.isEmpty,
+          reveal: revealMore)
       }
     }.overlay {
       if let request = searchRequest, completedSearch?.query != request.query {

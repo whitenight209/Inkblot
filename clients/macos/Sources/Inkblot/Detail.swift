@@ -186,15 +186,7 @@ extension Workspace {
       Button("메모 복제", systemImage: "plus.square.on.square") { duplicate(n) }
       if n.canEdit {
         Button("모두 체크 해제") {
-          store.editContent(n.id) { note in
-            var lines = note.body.components(separatedBy: "\n")
-            for block in Block.parse(note.body) where block.kind == .text {
-              lines[block.id] = lines[block.id].replacingOccurrences(
-                of: #"^(\s*[-*+] )\[[xX]\]"#, with: "$1[ ]", options: .regularExpression)
-            }
-            note.body = lines.joined(separator: "\n")
-            note.updated = Date()
-          }
+          uncheckAll(n)
         }
       }
     } else {
@@ -209,7 +201,18 @@ extension Workspace {
   func edit(_ id: UUID, change: (inout Note) -> Void) {
     store.editContent(id, change: change)
   }
-  private func organize(_ id: UUID, _ change: (inout Note) -> Void) {
+  func uncheckAll(_ n: Note) {
+    store.editContent(n.id) { note in
+      var lines = note.body.components(separatedBy: "\n")
+      for block in Block.parse(note.body) where block.kind == .text {
+        lines[block.id] = lines[block.id].replacingOccurrences(
+          of: #"^(\s*[-*+] )\[[xX]\]"#, with: "$1[ ]", options: .regularExpression)
+      }
+      note.body = lines.joined(separator: "\n")
+      note.updated = Date()
+    }
+  }
+  func organize(_ id: UUID, _ change: (inout Note) -> Void) {
     if let i = store.db.notes.firstIndex(where: { $0.id == id }) { change(&store.db.notes[i]) }
   }
   func insertEmbed(_ kind: InsertKind) {
