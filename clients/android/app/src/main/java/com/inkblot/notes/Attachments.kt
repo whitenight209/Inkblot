@@ -1,5 +1,7 @@
 package com.inkblot.notes
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AttachFile
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -17,7 +19,7 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.*
 
 @Composable
-fun Attachments(book: Notebook, item: JsonObject) {
+fun Attachments(book: Notebook, item: JsonObject, editable: Boolean) {
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
@@ -86,8 +88,8 @@ fun Attachments(book: Notebook, item: JsonObject) {
             }
         }
     }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        if (!item.deleted && !item.published) TextButton({ pick.launch(arrayOf("*/*")) }) { Text("＋ 첨부") }
+    Row {
+        if (editable) ActionIcon(Icons.Outlined.AttachFile, "첨부 추가") { pick.launch(arrayOf("*/*")) }
         if (book.enabled) {
             val body = item.text("body")
             val media = remember(body) { mediaIn(body) }

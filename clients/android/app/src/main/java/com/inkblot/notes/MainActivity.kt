@@ -11,10 +11,17 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,8 +30,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -33,6 +38,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.gson.JsonObject
 import io.noties.markwon.Markwon
+import io.noties.markwon.ext.tables.TablePlugin
+import io.noties.markwon.ext.tasklist.TaskListPlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -57,11 +64,11 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val colors = if (isSystemInDarkTheme()) darkColorScheme(
-                primary = Color(0xFF97DACE), background = Color(0xFF151B1A),
-                surface = Color(0xFF202927), secondaryContainer = Color(0xFF284E48)
+                primary = Color(0xFFFFD050), background = Color(0xFF000000),
+                surface = Color(0xFF1C1C1E), secondaryContainer = Color(0xFF58400A)
             ) else lightColorScheme(
-                primary = Color(0xFF11665C), background = Color(0xFFF8F7F2),
-                surface = Color.White, secondaryContainer = Color(0xFFD6EDE6)
+                primary = Color(0xFFB17600), background = Color(0xFFF2F2F7),
+                surface = Color.White, secondaryContainer = Color(0xFFFFE7A1)
             )
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = colors.background) {
@@ -69,12 +76,11 @@ class MainActivity : ComponentActivity() {
                         if (book.problem.isNotEmpty()) TextButton(onClick = { book.save() }) {
                             Text(book.problem + " 다시 저장", color = colors.error)
                         }
-                        val note = book.db.notes.find { it.id == book.selected }
+
                         when {
                             book.failure.isNotEmpty() -> Text(book.failure, Modifier.padding(24.dp))
                             !book.ready -> CircularProgressIndicator(Modifier.padding(24.dp))
-                            note != null -> key(note.id) { Editor(book, note) }
-                            else -> LibraryScreen(book)
+                            else -> Workspace(book)
                         }
                     }
                 }
@@ -89,96 +95,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LibraryScreen(book: Notebook) {
-    var settings by remember { mutableStateOf(false) }
-    var newFolder by remember { mutableStateOf(false) }
-    val folders = book.db.folders.associate { it.id to it.text("name") }
-    val visible = remember(book.db, book.scope, book.query) {
-        book.db.notes.filter {
-            it.deleted == (book.scope == "trash") &&
-                (book.scope in listOf("", "trash") || it.text("folder") == book.scope) &&
-                it.text("body").contains(book.query.trim(), true)
-        }.sortedWith(compareByDescending<JsonObject> { it.get("pinned").asBoolean }
-            .thenByDescending { it.get("updated").asDouble })
-    }
-    Box(Modifier.fillMaxSize()) {
-        Column {
-            Row(Modifier.padding(start = 20.dp, end = 10.dp, top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Inkblot", fontWeight = FontWeight.Bold, fontSize = 31.sp)
-                    Text(book.status, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
-                }
-                if (book.enabled) IconButton(onClick = { book.sync() }, enabled = !book.busy) {
-                    Icon(Icons.Default.Refresh, "지금 동기화")
-                }
-                IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "동기화 설정") }
-            }
-            OutlinedTextField(book.query, { book.query = it },
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                placeholder = { Text("메모 검색") }, singleLine = true,
-                shape = RoundedCornerShape(20.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((id, name) in listOf("" to "전체", "trash" to "휴지통") + folders.toList()) {
-                    FilterChip(book.scope == id, { book.scope = id }, label = { Text(name) })
-                }
-                AssistChip({ newFolder = true }, { Text("+ 폴더") })
-            }
-            Text("메모 ${visible.size}개", Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.labelLarge)
-            if (visible.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(when {
-                        book.query.isNotEmpty() -> "검색 결과가 없습니다."
-                        book.scope == "trash" -> "휴지통이 비어 있습니다."
-                        else -> "＋ 버튼으로 첫 메모를 작성하세요."
-                    })
-                }
-            }
-            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                items(visible, key = { it.id }) { item ->
-                    Surface(onClick = { book.selected = item.id }, shape = RoundedCornerShape(16.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                            val lines = item.text("body").trim().lineSequence().take(3).toList()
-                            val title = lines.first().trimStart('#', ' ').ifBlank { "새로운 메모" }
-                            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (lines.size > 1) Text(lines.drop(1).joinToString(" "), maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-                            val date = Date(((item.get("updated").asDouble + APPLE_EPOCH) * 1000).toLong())
-                            val stamp = SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA).format(date)
-                            val labels = listOfNotNull(
-                                if (item.get("pinned").asBoolean) "고정" else null,
-                                if (item.published) "게시됨" else null, folders[item.text("folder")], stamp)
-                            Text(labels.joinToString("  ·  "), Modifier.padding(top = 9.dp),
-                                fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-        }
-        if (book.scope != "trash") FloatingActionButton({ book.create() },
-            Modifier.align(Alignment.BottomEnd).padding(22.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary) { Icon(Icons.Default.Add, "새 메모") }
-    }
-    if (settings) Settings(book) { settings = false }
-    if (newFolder) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { newFolder = false }, title = { Text("새 폴더") },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("이름") }) },
-            confirmButton = {
-                TextButton({ book.addFolder(name.trim()); newFolder = false },
-                    enabled = name.isNotBlank() && name.trim() !in folders.values) { Text("만들기") }
-            }, dismissButton = { TextButton({ newFolder = false }) { Text("취소") } })
-    }
-}
-
-@Composable
-private fun Settings(book: Notebook, close: () -> Unit) {
+fun Settings(book: Notebook, close: () -> Unit) {
     var url by remember { mutableStateOf(book.endpoint) }
     var token by remember { mutableStateOf(book.token) }
     var error by remember { mutableStateOf("") }
@@ -205,31 +122,43 @@ private fun Settings(book: Notebook, close: () -> Unit) {
 }
 
 @Composable
-private fun Editor(book: Notebook, item: JsonObject) {
+fun Editor(book: Notebook, item: JsonObject) {
     BackHandler { book.closeNote() }
-    var preview by remember { mutableStateOf(item.published || item.deleted) }
+    var preview by rememberSaveable { mutableStateOf(item.published || item.deleted) }
+    var source by rememberSaveable { mutableStateOf(false) }
+    var formats by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
     var menu by remember { mutableStateOf(false) }
     var move by remember { mutableStateOf(false) }
     val pinned = item.get("pinned").asBoolean
     val body = item.text("body")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ book.closeNote() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "목록") }
-        Text(when {
-            item.deleted -> "휴지통"
-            item.published -> "게시됨"
-            preview -> "미리보기"
-            else -> "Markdown"
-        }, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-        if (!item.deleted && !item.published) TextButton({ preview = !preview }) {
-            Text(if (preview) "편집" else "미리보기")
+        TextButton({ book.closeNote() }) {
+            Icon(Icons.Outlined.ChevronLeft, null)
+            Text("메모", fontSize = 16.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        if (item.published && !item.deleted) Text("게시됨", color = MaterialTheme.colorScheme.primary)
+        if (!item.deleted && !item.published) {
+            ActionIcon(if (preview) Icons.Outlined.Edit else Icons.Outlined.Visibility,
+                if (preview) "편집" else "미리보기") {
+                preview = !preview
+                formats = false
+            }
         }
         if (item.deleted) TextButton({
             book.change(item.id) { remove("deleted") }
             book.closeNote()
         }) { Text("복구") }
         else Box {
-            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "메모 메뉴") }
+            ActionIcon(Icons.Outlined.MoreHoriz, "메모 메뉴") { menu = true }
             DropdownMenu(menu, { menu = false }) {
+                if (!item.published) DropdownMenuItem({ Text(if (source) "리치 편집" else "Markdown 원문") }, {
+                    source = !source
+                    preview = false
+                    menu = false
+                })
                 DropdownMenuItem({ Text(if (pinned) "고정 해제" else "고정") }, {
                     book.change(item.id) { addProperty("pinned", !pinned) }
                     menu = false
@@ -254,20 +183,79 @@ private fun Editor(book: Notebook, item: JsonObject) {
                 move = false
             }) { Text(f.text("name")) }
         } } }, confirmButton = { TextButton({ move = false }) { Text("닫기") } })
-    Attachments(book, item)
-    if (preview) {
-        val context = LocalContext.current
-        val renderer = remember { Markwon.builder(context).usePlugin(StrikethroughPlugin.create()).build() }
-        val color = MaterialTheme.colorScheme.onBackground.toArgb()
-        AndroidView(factory = { TextView(it).apply { textSize = 18f; setTextIsSelectable(true) } },
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-            update = { it.setTextColor(color); renderer.setMarkdown(it, body) })
-    } else {
-        TextField(body, { content -> book.change(item.id) { addProperty("body", content) } },
-            Modifier.fillMaxSize(), placeholder = { Text("첫 줄에 제목을 입력하세요") },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 29.sp),
-            colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent))
+    val stamp = Date(((item.get("updated").asDouble + APPLE_EPOCH) * 1000).toLong())
+    Text(SimpleDateFormat("yyyy년 M월 d일 a h:mm", Locale.KOREA).format(stamp),
+        Modifier.fillMaxWidth().padding(bottom = 10.dp), textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.outline, fontSize = 13.sp)
+    // Seed the invisible heading before the IME starts composing the first syllable.
+    var value by remember(item.id) {
+        val initial = if (body.isEmpty() && !source) "# " else body
+        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    }
+    fun update(next: TextFieldValue) {
+        value = next
+        val updated = if (next.text == "# " && !source) "" else next.text
+        if (updated != item.text("body")) book.change(item.id) { addProperty("body", updated) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (preview) {
+            val context = LocalContext.current
+            val renderer = remember {
+                Markwon.builder(context)
+                    .usePlugin(StrikethroughPlugin.create())
+                    .usePlugin(TablePlugin.create(context))
+                    .usePlugin(TaskListPlugin.create(context))
+                    .build()
+            }
+            val color = MaterialTheme.colorScheme.onBackground.toArgb()
+            AndroidView(factory = { TextView(it).apply { textSize = 18f; setTextIsSelectable(true) } },
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                update = { it.setTextColor(color); renderer.setMarkdown(it, body) })
+        } else {
+            val transform = remember { VisualTransformation { displayText(it.text) } }
+            BasicTextField(value, { next ->
+                val edit = when {
+                    source -> next
+                    else -> continueList(value, next)
+                }
+                update(edit)
+            }, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).focusRequester(focus),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 29.sp,
+                    color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                visualTransformation = if (source) VisualTransformation.None else transform,
+                decorationBox = { field ->
+                    Box(Modifier.fillMaxSize()) {
+                        if (body.isEmpty() && (!source || value.text.isEmpty())) Text(if (source) "Markdown" else "제목",
+                            color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold, fontSize = 28.sp)
+                        field()
+                    }
+                })
+            LaunchedEffect(Unit) { if (body.isEmpty()) focus.requestFocus() }
+        }
+        if (formats && !preview) {
+            HorizontalDivider(thickness = 0.5.dp)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for ((title, prefix) in listOf("제목" to "# ", "머리말" to "## ", "본문" to "", "목록" to "- ")) {
+                    TextButton({ update(value.block(prefix)) }) { Text(title) }
+                }
+                ActionIcon(Icons.Outlined.FormatBold, "굵게") { update(value.wrap("**")) }
+                ActionIcon(Icons.Outlined.FormatItalic, "기울임") { update(value.wrap("*")) }
+                ActionIcon(Icons.Outlined.FormatUnderlined, "밑줄") { update(value.wrap("<u>", "</u>")) }
+                ActionIcon(Icons.Outlined.FormatStrikethrough, "취소선") { update(value.wrap("~~")) }
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (!preview) {
+                TextButton({ formats = !formats }) { Text("Aa", fontSize = 21.sp, fontWeight = FontWeight.SemiBold) }
+                ActionIcon(Icons.Outlined.Checklist, "체크리스트 전환") { update(value.block("- [ ] ")) }
+                ActionIcon(Icons.Outlined.GridOn, "표 삽입") { update(value.table()) }
+                ActionIcon(Icons.Outlined.Code, if (source) "리치 편집" else "Markdown 원문") { source = !source }
+                ActionIcon(Icons.Outlined.KeyboardHide, "키보드 닫기") { manager.clearFocus(); formats = false }
+            }
+            Attachments(book, item, !preview)
+        }
     }
 }
