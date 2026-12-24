@@ -122,7 +122,7 @@ import AppKit
     status.stringValue = n.deleted == nil ? n.status.title : "최근 삭제된 항목"
     status.textColor = n.status == .published ? .systemGreen : .secondaryLabelColor
     transition.title = n.deleted != nil ? "복구" : locked ? "편집으로 전환" : "게시"
-    transition.toolTip = "앱 내부에서만 게시 · 외부 전송 없음"
+    transition.toolTip = "앱에서 읽기 전용으로 표시 · 웹 공개 없음"
     modes.isHidden = locked
     modes.selectedSegment = Mode.allCases.firstIndex(of: w.mode)!
     if rebuild || files != n.attachments.map({ $0.id }) {

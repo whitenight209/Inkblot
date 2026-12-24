@@ -45,3 +45,7 @@ Attachments/
 *.heic
 *.png
 !clients/macos/Artwork/Inkblot.png
+/server/data/
+/server/server
+Sync.json
+SyncState.json

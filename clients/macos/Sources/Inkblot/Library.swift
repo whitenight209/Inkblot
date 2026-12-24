@@ -79,7 +79,7 @@ struct Smart: Equatable, Codable, Identifiable {
   var conditions: [Criterion]?
   var any: Bool?
 }
-struct Library: Codable {
+struct Library: Codable, Equatable {
   var smart = [Smart]()
   var version = 1
   var folders = [Folder(name: "메모")]
@@ -128,8 +128,12 @@ struct Library: Codable {
     if !FileManager.default.fileExists(atPath: url.path) { return Library() }
     let db = try JSONDecoder().decode(
       Self.self, from: Data(contentsOf: url, options: .mappedIfSafe))
+    return try db.checked()
+  }
+  func checked() throws -> Library {
+    let db = self
     let ids = Set(db.folders.map(\.id))
-    guard db.validTree, db.version == 1, !ids.isEmpty, ids.count == db.folders.count,
+    guard Set(db.smart.map(\.id)).count == db.smart.count, db.validTree, db.version == 1, !ids.isEmpty, ids.count == db.folders.count,
       Set(db.notes.map(\.id)).count == db.notes.count,
       db.notes.allSatisfy({ ids.contains($0.folder) })
     else { throw CocoaError(.fileReadCorruptFile) }

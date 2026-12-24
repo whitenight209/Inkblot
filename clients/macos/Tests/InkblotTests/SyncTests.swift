@@ -1,0 +1,78 @@
+import Foundation
+import Testing
+
+@testable import Inkblot
+
+struct SyncTests {
+  @Test func merge() throws {
+    var base = Library()
+    let folder = base.folders[0].id
+    base.notes = ["A", "B", "C", "D"].map { Note(folder: folder, body: $0) }
+    var local = base
+    var remote = base
+    local.notes[0].body = "local"
+    remote.notes[0].body = "remote"
+    local.notes[1].pinned = true
+    remote.notes[2].deleted = Date()
+    remote.notes.removeLast()
+    let result = try remote.merging(local, since: base)
+    #expect(result.notes.map(\.body) == ["remote", "충돌 사본\nlocal", "B", "C"])
+    #expect(result.notes[2].pinned)
+    #expect(result.notes[3].deleted != nil)
+    #expect(try remote.merging(result, since: remote) == result)
+    let fresh = Library()
+    let first = try fresh.merging(local, since: nil)
+    #expect(first.folders == fresh.folders)
+    #expect(first.notes.allSatisfy { $0.folder == fresh.folders[0].id })
+  }
+
+  @Test func serverRoundTrip() async throws {
+    guard let token = ProcessInfo.processInfo.environment["INKBLOT_TEST_TOKEN"] else { return }
+    let fm = FileManager.default
+    let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? fm.removeItem(at: dir) }
+    let root = dir.appending(path: "one")
+    let other = dir.appending(path: "two")
+    let endpoint = URL(string: "http://127.0.0.1:18787")!
+    let a = try SyncClient(root: root, endpoint: endpoint, token: token)
+    let b = try SyncClient(root: other, endpoint: endpoint, token: token)
+    var db = Library()
+    let asset = UUID().uuidString
+    let movie = UUID().uuidString + ".mov"
+    let body =
+      Embed(kind: .file, title: "테스트.txt", address: asset).source
+      + "\n![영상](inkblot-video:\(movie))"
+    db.notes = [
+      Note(
+        folder: db.folders[0].id, body: body,
+        attachments: [Attachment(name: "첨부", data: Data([1, 2]))])
+    ]
+    #expect(db.mediaPaths == ["Assets/" + asset, "Videos/" + movie])
+    for path in db.mediaPaths {
+      let url = root.appending(path: path)
+      try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(path.utf8).write(to: url)
+    }
+    try await a.transfer(db, remote: nil)
+    let sent = try await a.push(db, over: nil)
+    let received = try await b.pull(nil)
+    let state = try #require(received)
+    #expect(state.library == db)
+    try await b.transfer(state.library, remote: state.library)
+    for path in db.mediaPaths {
+      #expect(try Data(contentsOf: other.appending(path: path)) == Data(path.utf8))
+    }
+    try db.write(other.appending(path: "Library.json"))
+    try b.remember(state)
+    #expect(try b.load()?.tag == sent.tag)
+    let unchanged = try await b.pull(state)
+    #expect(unchanged?.tag == sent.tag)
+    db.notes[0].body = "변경"
+    _ = try await b.push(db, over: state)
+    await #expect(throws: SyncClient.Failure.self) {
+      _ = try await a.push(sent.library, over: sent)
+    }
+    let updated = try await a.pull(sent)
+    #expect(updated?.library == db)
+  }
+}

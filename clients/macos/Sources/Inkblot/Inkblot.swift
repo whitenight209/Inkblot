@@ -39,6 +39,7 @@ import Combine
       let workspace = Workspace(loaded, self.window)
       self.workspace = workspace
       workspace.start()
+      if Session.demo == nil { workspace.startSync() }
       Updates.shared.start()
     }
   }
