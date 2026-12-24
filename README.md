@@ -4,6 +4,10 @@
 
 Markdown을 입력하면서 같은 화면에서 서식을 확인하는 로컬 메모 앱입니다. 메모를 게시하면 이 Mac에서 읽기 전용 미리보기로 열립니다. 웹에 공개되지 않습니다. 기본값은 로컬 저장이며 [개인 동기화 서버](server/README.md)를 설정하면 여러 Mac에서 같은 보관함을 사용할 수 있습니다.
 
+## Android 클라이언트
+
+Android 8.0 이상에서 Markdown 메모를 작성하고 macOS와 같은 개인 서버에 동기화할 수 있습니다. [빌드, 설치 및 연결 방법](clients/android/README.md)을 참고하세요.
+
 ## macOS 클라이언트
 
 [사용법과 기능](clients/macos/README.md) · [Known Issues](KNOWN_ISSUES.md) · [0.0.9 릴리스 노트](clients/macos/RELEASE-0.0.9.md) · [검증 기록](clients/macos/ACCEPTANCE.md)

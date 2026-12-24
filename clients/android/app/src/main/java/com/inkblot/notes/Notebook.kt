@@ -1,0 +1,196 @@
+package com.inkblot.notes
+
+import android.app.Application
+import android.util.AtomicFile
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+
+class Notebook(app: Application) : AndroidViewModel(app) {
+    private val file = AtomicFile(File(app.noBackupFilesDir, "notebook.json"))
+    private val settings = app.getSharedPreferences("sync", 0)
+    private val writes = Mutex()
+    private var saveJob: Job? = null
+    private var revision = 0L
+    private var base: Snapshot? = null
+    var db by mutableStateOf(library())
+        private set
+    var ready by mutableStateOf(false)
+    var failure by mutableStateOf("")
+    var selected by mutableStateOf<String?>(null)
+    var scope by mutableStateOf("")
+    var query by mutableStateOf("")
+    var endpoint by mutableStateOf(settings.getString("endpoint", "").orEmpty())
+    var token = settings.getString("token", "").orEmpty()
+    var enabled by mutableStateOf(settings.getBoolean("enabled", false))
+    var busy by mutableStateOf(false)
+    var status by mutableStateOf(if (enabled) "연결 대기" else "이 기기에 저장")
+    var problem by mutableStateOf("")
+
+    init {
+        viewModelScope.launch {
+            try {
+                val state = withContext(Dispatchers.IO) {
+                    try {
+                        file.openRead().bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
+                    } catch (e: java.io.FileNotFoundException) {
+                        if (file.baseFile.exists()) throw e
+                        null
+                    }
+                }
+                if (state != null) {
+                    db = state.getAsJsonObject("local").checked()
+                    if (state.has("remote")) {
+                        base = Snapshot(state.getAsJsonObject("remote").checked(), state.text("tag"))
+                        require(state.text("endpoint") == endpoint)
+                    }
+                }
+                ready = true
+            } catch (_: Exception) {
+                failure = "보관함을 열 수 없어 원본을 보존했습니다."
+            }
+        }
+    }
+
+    // Revisions are immutable after publication. A save never races a later edit.
+    private suspend fun persist() = writes.withLock {
+        val state = JsonObject().apply {
+            add("local", db)
+            base?.let {
+                add("remote", it.library)
+                addProperty("tag", it.tag)
+                addProperty("endpoint", endpoint)
+            }
+        }
+        withContext(Dispatchers.IO + NonCancellable) {
+            val out = file.startWrite()
+            try {
+                val writer = out.bufferedWriter()
+                com.google.gson.Gson().toJson(state, writer)
+                writer.flush()
+                file.finishWrite(out)
+            } catch (e: Exception) {
+                file.failWrite(out)
+                throw e
+            }
+        }
+        problem = ""
+    }
+
+    fun save(delayMs: Long = 0) {
+        if (!ready) return
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(delayMs)
+            try { persist() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { problem = "저장 실패 · 저장 공간을 확인하세요." }
+        }
+    }
+
+    private fun replace(next: JsonObject) {
+        db = next
+        revision++
+        if (enabled) status = "동기화 대기"
+        save(300)
+    }
+
+    fun addFolder(name: String) {
+        val item = folder(name)
+        replace(db.deepCopy().apply { getAsJsonArray("folders").add(item) })
+        scope = item.id
+        query = ""
+    }
+
+    fun create() {
+        val item = note(scope.takeIf { id -> db.folders.any { it.id == id } } ?: db.folders.first().id)
+        replace(db.deepCopy().apply { getAsJsonArray("notes").add(item) })
+        selected = item.id
+        query = ""
+    }
+
+    fun change(id: String, edit: JsonObject.() -> Unit) {
+        val items = JsonArray()
+        for (entry in db.getAsJsonArray("notes")) {
+            if (entry.asJsonObject.id != id) items.add(entry)
+            else items.add(entry.asJsonObject.deepCopy().apply {
+                edit()
+                addProperty("updated", now())
+            })
+        }
+        val next = JsonObject()
+        db.entrySet().forEach { (key, value) -> next.add(key, value) }
+        next.add("notes", items)
+        replace(next)
+    }
+
+    fun closeNote() {
+        selected = null
+        save()
+        sync()
+    }
+
+    fun configure(url: String, key: String, active: Boolean) {
+        if (active) {
+            Sync(url, key)
+            require(base == null || url == endpoint) { "기존 보관함은 다른 서버에 연결할 수 없습니다." }
+            endpoint = url
+            token = key
+        }
+        enabled = active
+        settings.edit().putString("endpoint", endpoint).putString("token", token)
+            .putBoolean("enabled", enabled).apply()
+        status = if (enabled) "연결 대기" else "이 기기에 저장"
+        sync()
+    }
+
+    // Only merge on the list screen. Opening the editor invalidates an in-flight pull.
+    fun sync() {
+        if (!ready || !enabled || busy || selected != null) return
+        busy = true
+        status = "동기화 중…"
+        viewModelScope.launch {
+            try {
+                val client = Sync(endpoint, token)
+                val start = revision
+                val local = db
+                val prior = base
+                val (remote, merged) = withContext(Dispatchers.IO) {
+                    val remote = client.pull(prior)
+                    remote to (remote?.let { merge(local, it.library, prior?.library) } ?: local)
+                }
+                if (revision != start || selected != null) {
+                    status = "동기화 대기"
+                    return@launch
+                }
+                if (remote !== prior || merged != remote?.library) {
+                    db = merged
+                    base = remote
+                    if (scope != "trash" && db.folders.none { it.id == scope }) scope = ""
+                    persist()
+                    if (merged != remote?.library) {
+                        val sent = withContext(Dispatchers.IO) { client.push(merged, remote) }
+                        base = sent
+                        persist()
+                    }
+                }
+                status = if (start == revision) "동기화됨" else "동기화 대기"
+            } catch (e: Exception) {
+                status = when (e.message) {
+                    "HTTP 401" -> "인증 실패 · 토큰 확인"
+                    "HTTP 412" -> "다른 기기 변경 · 재시도 대기"
+                    else -> "동기화 실패 · 다시 시도"
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
