@@ -1,4 +1,4 @@
-# Inkblot
+# Thoth
 
 [0.0.9 릴리스 노트](RELEASE-0.0.9.md) · [Known Issues](../../KNOWN_ISSUES.md)
 
@@ -15,7 +15,7 @@ AppKit으로 만든 macOS 14 이상용 로컬 Markdown 메모 앱입니다. macO
 
 - ./demo.sh 는 매번 임시 폴더에 예제 보관함을 만듭니다. 출력된 경로를 인자로 주면 해당 보관함을 다시 엽니다. 같은 보관함을 두 프로세스로 동시에 열지 마세요.
 - 새 데모를 다시 열려면 `./demo.sh "출력된 임시 경로"`를 사용하세요. 임시 폴더는 macOS가 정리할 수 있습니다.
-- 일반 실행은 open dist/Inkblot.app 입니다. 일반 보관함은 ~/Library/Application Support/InkblotNative/Library.json 입니다. Apple 메모와 연동되지 않습니다.
+- 일반 실행은 open dist/Thoth.app 입니다. 일반 보관함은 ~/Library/Application Support/InkblotNative/Library.json 입니다. Apple 메모와 연동되지 않습니다.
 - swift test 는 데이터 모델과 편집기 및 분할 폭을 검사합니다. ./regression.sh 는 매번 별도 임시 보관함에서 디버그 창을 열고 삭제, 복구, 폴더 입력과 이동, 재로딩을 검사한 뒤 종료합니다.
 - 서명은 로컬 실행용입니다. 배포, 공증, 다른 운영체제용 빌드는 포함하지 않았습니다.
 
@@ -120,7 +120,7 @@ Swift Testing에서 기존 형식 읽기, 검색, 자동 저장, 하위 폴더, 
 
 ## 자체 업데이트 배포
 
-[사용 방법](RELEASE-0.0.3.md)을 참고하세요. GitHub 최신 정식 릴리즈에 정확한 버전 태그와 ZIP, 분리 서명, SHA256SUMS를 함께 게시합니다. 초안에 파일을 모두 올린 뒤 공개하세요. 빌드 번호와 버전을 올리고 앱의 최종 서명과 ZIP 생성까지 끝낸 후 배포 전용 키로 서명합니다.
+[사용 방법](RELEASE-0.0.3.md)을 참고하세요. 기존 Inkblot 업데이트 클라이언트를 지원할 때는 ZIP 안의 번들 이름을 `Inkblot.app`으로 유지합니다. GitHub 최신 정식 릴리즈에 정확한 버전 태그와 ZIP, 분리 서명, SHA256SUMS를 함께 게시합니다. 초안에 파일을 모두 올린 뒤 공개하세요. 빌드 번호와 버전을 올리고 앱의 최종 서명과 ZIP 생성까지 끝낸 후 배포 전용 키로 서명합니다.
 
 ```sh
 swift Tools/SignUpdate.swift "$KEY" "$ZIP"

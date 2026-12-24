@@ -194,7 +194,7 @@ private fun ColumnScope.FolderList(book: Notebook, wide: Boolean, open: (String)
         }
     }
     LazyColumn(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-        item { Label("Inkblot") }
+        item { Label(androidx.compose.ui.res.stringResource(R.string.app_name)) }
         item {
             Column(Modifier.clip(groupShape).background(colors.surface)) {
                 @Composable fun entry(id: String, title: String, icon: ImageVector, count: Int, depth: Int = 0) {

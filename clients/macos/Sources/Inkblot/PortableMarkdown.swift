@@ -163,7 +163,7 @@ struct PortableMarkdown {
     let fm = FileManager.default
     let id = UUID().uuidString
     let temp = parent.appending(path: ".inkblot-" + id)
-    let dest = parent.appending(path: "Inkblot-" + flavor.rawValue + "-" + id.prefix(8))
+    let dest = parent.appending(path: "Thoth-" + flavor.rawValue + "-" + id.prefix(8))
     try fm.createDirectory(at: temp, withIntermediateDirectories: false)
     defer { try? fm.removeItem(at: temp) }
     try Data(output.utf8).write(to: temp.appending(path: "note.md"))

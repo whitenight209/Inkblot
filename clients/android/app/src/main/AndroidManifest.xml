@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:label="Inkblot" android:icon="@drawable/ink"
+    <application android:label="@string/app_name" android:icon="@mipmap/thoth_launcher"
         android:allowBackup="false" android:dataExtractionRules="@xml/backup" android:theme="@style/AppTheme"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity android:name=".MainActivity" android:exported="true"

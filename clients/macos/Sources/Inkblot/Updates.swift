@@ -38,7 +38,7 @@ struct ReleaseInfo: Decodable {
 enum UpdateError: String, LocalizedError {
   case access = "GitHub에 연결할 수 없습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요."
   case invalid = "업데이트 파일이나 서명을 확인할 수 없습니다. 기존 앱을 유지합니다."
-  case location = "앱 위치에 쓸 수 없거나 다른 Inkblot 창이 실행 중입니다. 한 사본만 실행하고 다시 시도하세요."
+  case location = "앱 위치에 쓸 수 없거나 다른 Thoth 창이 실행 중입니다. 한 사본만 실행하고 다시 시도하세요."
   var errorDescription: String? { rawValue }
 }
 
@@ -123,7 +123,8 @@ enum UpdateFeed {
       let zip = dir.appendingPathComponent("update.zip")
       try bytes.write(to: zip)
       _ = try run("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path])
-      let next = dir.appendingPathComponent("Inkblot.app")
+      let renamed = dir.appendingPathComponent("Thoth.app")
+      let next = fm.fileExists(atPath: renamed.path) ? renamed : dir.appendingPathComponent("Inkblot.app")
       let plist = try Data(contentsOf: next.appendingPathComponent("Contents/Info.plist"))
       let fields =
         try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]
@@ -208,10 +209,10 @@ struct StagedUpdate {
           ).value
         else {
           status = "업데이트 확인…"
-          if manual { _ = ask("최신 버전입니다.", "Inkblot " + current) }
+          if manual { _ = ask("최신 버전입니다.", "Thoth " + current) }
           return
         }
-        status = "Inkblot \(info.version) 업데이트…"
+        status = "Thoth \(info.version) 업데이트…"
         if manual {
           guard ask(status, "GitHub 릴리즈에서 서명된 앱을 받아 저장 후 재시작합니다.", "다운로드 및 재시작") else { return }
         } else if !automatic {

@@ -44,8 +44,10 @@ Attachments/
 *.jpeg
 *.heic
 *.png
-!clients/macos/Artwork/Inkblot.png
 /server/data/
 /server/server
 Sync.json
 SyncState.json
+!clients/Artwork/Thoth.png
+!clients/macos/Artwork/Thoth.png
+!clients/android/app/src/main/res/drawable-nodpi/thoth.png

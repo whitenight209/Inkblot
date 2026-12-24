@@ -58,11 +58,11 @@ extension NSMenu {
 extension Delegate: NSMenuDelegate {
   func installMenus() {
     let bar = NSMenu()
-    let app = bar.branch("Inkblot")
+    let app = bar.branch("Thoth")
     app.autoenablesItems = false
     app.delegate = self
     app.addItem(
-      withTitle: "Inkblot에 관하여", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+      withTitle: "Thoth에 관하여", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
     app.command("업데이트 확인…") { Updates.shared.check(manual: true) }.tag = 41
     app.command("자동 다운로드 및 종료 시 설치") { Updates.shared.automatic.toggle() }.tag = 42
@@ -70,7 +70,7 @@ extension Delegate: NSMenuDelegate {
     let services = app.branch("서비스")
     NSApp.servicesMenu = services
     app.addItem(
-      withTitle: "Inkblot 가리기", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+      withTitle: "Thoth 가리기", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     app.addItem(
       withTitle: "기타 가리기", action: #selector(NSApplication.hideOtherApplications(_:)),
       keyEquivalent: "h"
@@ -80,7 +80,7 @@ extension Delegate: NSMenuDelegate {
       keyEquivalent: "")
     app.addItem(.separator())
     app.addItem(
-      withTitle: "Inkblot 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+      withTitle: "Thoth 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     let file = bar.branch("파일")
     file.delegate = self
     for action in Action.file {

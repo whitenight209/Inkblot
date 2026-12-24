@@ -1,6 +1,8 @@
-<img src="clients/macos/Artwork/Inkblot.png" width="128" alt="Inkblot 앱 아이콘">
+<img src="clients/macos/Artwork/Thoth.png" width="128" alt="Thoth 앱 아이콘">
 
-# Inkblot
+# Thoth
+
+기존 Inkblot 앱의 새 이름입니다. 앱 식별자와 보관함 경로, 동기화 서버는 유지합니다.
 
 Markdown을 입력하면서 같은 화면에서 서식을 확인하는 로컬 메모 앱입니다. 메모를 게시하면 이 Mac에서 읽기 전용 미리보기로 열립니다. 웹에 공개되지 않습니다. 기본값은 로컬 저장이며 [개인 동기화 서버](server/README.md)를 설정하면 여러 Mac에서 같은 보관함을 사용할 수 있습니다.
 
@@ -23,14 +25,14 @@ swift test --filter PublicationTests
 ./demo.sh
 ```
 
-`demo.sh`는 임시 보관함을 만들어 실행합니다. 기본 앱 번들은 `clients/macos/dist/Inkblot.app`에 생성됩니다. 빌드 결과와 데모 데이터는 버전 관리에서 제외합니다.
+`demo.sh`는 임시 보관함을 만들어 실행합니다. 기본 앱 번들은 `clients/macos/dist/Thoth.app`에 생성됩니다. 빌드 결과와 데모 데이터는 버전 관리에서 제외합니다.
 
 ## 앱 아이콘
 
-`clients/macos`에서 `./Tools/make-icon.sh`를 실행하면 Swift로 그린 벡터 원본을 바탕으로 `Artwork/Inkblot.icns`와 문서용 PNG를 다시 만듭니다. 빌드에는 저장소의 ICNS를 직접 사용합니다.
+`clients/macos`에서 `./Tools/make-icon.sh`를 실행하면 공유 원본 `clients/Artwork/Thoth.png`에서 Android 런처 이미지, `Artwork/Thoth.icns`와 문서용 PNG를 다시 만듭니다. 빌드에는 저장소의 ICNS를 직접 사용합니다.
 
 ```sh
-swift Tools/CheckIcon.swift dist/Inkblot.app .build/Small-Icons.png
+swift Tools/CheckIcon.swift dist/Thoth.app .build/Small-Icons.png
 ```
 
 이 검사는 번들에서 아이콘을 읽어 해상도와 투명도를 확인하고 macOS가 반환한 앱 아이콘을 밝고 어두운 배경에 그립니다.

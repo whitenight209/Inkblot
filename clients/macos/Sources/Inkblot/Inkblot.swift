@@ -16,7 +16,7 @@ import Combine
       contentRect: NSRect(x: 0, y: 0, width: 1160, height: 740),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
-    window.title = Session.demo == nil ? "Inkblot" : "Inkblot · 임시 보관함"
+    window.title = Session.demo == nil ? "Thoth" : "Thoth · 임시 보관함"
     window.isReleasedWhenClosed = false
     window.contentMinSize = NSSize(width: 850, height: 500)
     window.center()
