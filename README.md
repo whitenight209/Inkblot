@@ -2,21 +2,21 @@
 
 # Inkblot
 
-기존 앱 식별자와 보관함 경로, 동기화 서버는 유지합니다.
+**macOS 0.1.0과 Android 0.3.0부터 새 보관함을 사용합니다.** 이전 메모와 첨부는 이전되지 않습니다. 첫 실행에서 삭제를 확인하면 기기의 구버전 데이터가 영구 삭제됩니다. 필요한 자료는 업데이트 전에 별도로 백업하세요. 서버 주소와 인증 설정은 유지됩니다.
 
-Markdown을 입력하면서 같은 화면에서 서식을 확인하는 로컬 메모 앱입니다. 메모를 게시하면 이 Mac에서 읽기 전용 미리보기로 열립니다. 웹에 공개되지 않습니다. 기본값은 로컬 저장이며 [개인 동기화 서버](server/README.md)를 설정하면 여러 Mac에서 같은 보관함을 사용할 수 있습니다.
+서식을 화면에서 직접 편집하는 로컬 메모 앱입니다. 메모를 게시하면 이 Mac에서 읽기 전용 미리보기로 열립니다. 웹에 공개되지 않습니다. 기본값은 로컬 저장이며 [개인 동기화 서버](server/README.md)를 설정하면 Mac과 Android 기기에서 같은 보관함을 사용할 수 있습니다.
 
 ## 공통 Core
 
-macOS와 Android가 [Rust Core](core/README.md)를 앱 안에서 호출합니다. 각 기기에 독립된 SQLite DB를 두고 ProseMirror 호환 JSON으로 문서를 저장합니다. 첫 이전 시 원래 JSON 파일을 남겨 두고 새 DB에서 보관함이 동일하게 복원되는지 확인합니다. 이전 파일은 이후 수정 사항을 포함하지 않습니다.
+macOS와 Android가 [Rust Core](core/README.md)를 앱 안에서 호출합니다. 각 기기에 독립된 SQLite DB를 두고 ProseMirror 호환 JSON으로 문서를 저장합니다. Rust가 편집 명령과 실행 취소를 처리하고 각 앱이 텍스트와 서식을 그립니다.
 
 ## Inkblot 설치와 자동 업데이트
 
-[정식 릴리스](https://github.com/whitenight209/Inkblot/releases)에서 설치할 플랫폼을 선택하세요. 기존 사용자는 보관함을 유지한 채 업데이트할 수 있습니다. macOS는 정상 종료 시 설치하고 Android는 OS 정책에 따라 설치 확인이 필요합니다.
+[정식 릴리스](https://github.com/whitenight209/Inkblot/releases)에서 설치할 플랫폼을 선택하세요. macOS는 정상 종료 시 설치하고 Android는 OS 정책에 따라 설치 확인이 필요합니다.
 
 ## Android 클라이언트
 
-Android 8.0 이상에서 Markdown 메모를 작성하고 macOS와 같은 개인 서버에 동기화할 수 있습니다. [빌드, 설치 및 연결 방법](clients/android/README.md)을 참고하세요.
+Android 8.0 이상에서 메모를 작성하고 macOS와 같은 개인 서버에 동기화할 수 있습니다. [빌드, 설치 및 연결 방법](clients/android/README.md)을 참고하세요.
 
 ## macOS 클라이언트
 

@@ -8,7 +8,7 @@ fn open(path: &str) -> Result<Connection> {
     )?;
     match db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
         0 => db.execute_batch(include_str!("schema.sql"))?,
-        1 => (),
+        2 => (),
         _ => return Err(Failure::Invalid),
     }
     Ok(db)
@@ -30,7 +30,7 @@ fn read(c: &Connection) -> Result<V> {
    if key=="notes"{
     restore(c,&mut value)?;
     let doc=parse(&r.get::<_,String>(1)?)?;
-    value["body"]=V::String(document::decode(&doc)?);
+    value["document"]=doc;
    }
    items.push(value)
   }
@@ -99,12 +99,12 @@ pub fn save_library(path: String, library: String, state: Option<String>) -> Res
         }
         let mut meta = n.clone();
         externalize(&tx, &mut meta)?;
-        let body = string(&n["body"])?;
-        meta.as_object_mut().unwrap().remove("body");
-        let doc = document::encode(body);
-        if document::decode(&doc)? != body {
-            return Err(Failure::Invalid);
-        }
+        let doc = meta
+            .as_object_mut()
+            .unwrap()
+            .remove("document")
+            .ok_or(Failure::Invalid)?;
+        let body = tree::plain(&doc)?;
         tx.execute(
             "INSERT OR REPLACE INTO notes VALUES(?,?,?,?)",
             params![key, pos, meta.to_string(), digest],

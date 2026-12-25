@@ -68,7 +68,13 @@ extension Workspace {
         note.attachments.append(file)
       }
       if insert, let text = file.recognized, !text.isEmpty {
-        note.body += (note.body.isEmpty ? "" : "\n\n") + text
+        do {
+          let editor = try TreeEditor(document: note.document.json)
+          let before = try editor.snapshot().text
+          let after = before + (before.isEmpty ? "" : "\n\n") + text
+          let frame = try editor.input(text: after, caret: UInt32(after.utf16.count))
+          note.document = try DocumentNode.decode(frame.document)
+        } catch { message = "인식한 텍스트를 삽입하지 못했습니다." }
       }
       note.updated = Date()
     }

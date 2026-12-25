@@ -100,7 +100,7 @@ fun Workspace(book: Notebook) {
                         book.db.notes.filter {
                             it.deleted == (book.scope == "trash") &&
                                 (book.scope in listOf("", "trash") || it.text("folder") == book.scope) &&
-                                (it.id in indexed || it.text("body").contains(book.query.trim(), true))
+                                (it.id in indexed || it.plain.contains(book.query.trim(), true))
                         }.sortedByDescending { stamp(it) }
                     }
                     val today = LocalDate.now()
@@ -260,9 +260,9 @@ internal fun section(n: JsonObject, today: LocalDate): String {
 
 @Composable
 private fun NoteRow(n: JsonObject, today: LocalDate) {
-    val lines = remember(n.text("body")) {
-        n.text("body").lineSequence().filter { it.isNotBlank() }.take(2)
-            .map { displayText(it.take(200)).text.text }.toList()
+    val lines = remember(n["document"]) {
+        n.plain.lineSequence().filter { it.isNotBlank() }.take(2)
+            .map { it.take(200) }.toList()
     }
     val time = date(n)
     val pattern = if (time.toLocalDate() == today) "HH:mm" else "yy. M. d."

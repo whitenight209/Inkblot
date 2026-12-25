@@ -18,7 +18,7 @@ val JsonObject.published get() = text("publication") == "published"
 fun folder(name: String) = JsonParser.parseString(uniffi.inkcore.createFolder(name, null)).asJsonObject
 
 fun library() = JsonObject().apply {
-    addProperty("version", 1)
+    addProperty("version", 2)
     add("folders", JsonArray().apply { add(folder("메모")) })
     add("notes", JsonArray())
     add("smart", JsonArray())
@@ -27,8 +27,11 @@ fun library() = JsonObject().apply {
 fun note(parent: String, body: String = "") =
     JsonParser.parseString(uniffi.inkcore.createNote(parent, body)).asJsonObject
 
+val JsonObject.document get() = getAsJsonObject("document").toString()
+val JsonObject.plain get() = uniffi.inkcore.documentText(document)
+
 fun JsonObject.checked(): JsonObject {
-    require(get("version").asInt == 1)
+    require(get("version").asInt == 2)
     val ids = mutableSetOf<String>()
     val parents = folders.associate { it.id to it.text("parent") }
     require(folders.first().text("parent").isEmpty())
@@ -44,7 +47,7 @@ fun JsonObject.checked(): JsonObject {
         }
     }
     for (n in notes) {
-        require(n.text("folder") in parents && n.get("body").asJsonPrimitive.isString)
+        require(n.text("folder") in parents && !n.has("body") && n.getAsJsonObject("document").text("type") == "doc")
         require(n.get("updated").asDouble.isFinite() && n.get("created").asDouble.isFinite())
         require(n.get("attachments").isJsonArray && n.get("pinned").asJsonPrimitive.isBoolean)
     }

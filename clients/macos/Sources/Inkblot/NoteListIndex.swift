@@ -44,7 +44,7 @@ final class NoteListIndex {
   private var stale = true
   private var previews = [UUID: [String]]()
   func lines(for note: Note) -> [String] {
-    guard let entry = membership[note.id], entry.note.body == note.body else { return note.lines }
+    guard let entry = membership[note.id], entry.note.document == note.document else { return note.lines }
     if let lines = previews[note.id] { return lines }
     let lines = note.lines
     previews[note.id] = lines
@@ -86,7 +86,7 @@ final class NoteListIndex {
     }
     previews = previews.filter { key, _ in
       guard let current = fresh[key], let previous = membership[key] else { return false }
-      return current.note.body == previous.note.body
+      return current.note.document == previous.note.document
     }
     membership = fresh
     tags = tagCounts.keys.sorted()

@@ -11,8 +11,8 @@ android {
         applicationId 'com.inkblot.notes'
         minSdk 26
         targetSdk 36
-        versionCode 7
-        versionName '0.2.5'
+        versionCode 8
+        versionName '0.3.0'
     }
     sourceSets.main.java.srcDir('../../../core/target/generated/uniffi')
     sourceSets.main.jniLibs.srcDir('../../../core/target/android')
@@ -41,10 +41,6 @@ dependencies {
     implementation 'androidx.compose.material:material-icons-extended:1.7.5'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'com.google.code.gson:gson:2.11.0'
-    implementation 'io.noties.markwon:core:4.6.2'
-    implementation 'io.noties.markwon:ext-strikethrough:4.6.2'
-    implementation 'io.noties.markwon:ext-tables:4.6.2'
-    implementation 'io.noties.markwon:ext-tasklist:4.6.2'
     testImplementation 'junit:junit:4.13.2'
 }
 

@@ -7,15 +7,14 @@ extension Workspace {
     store.editContent(id, change: change)
   }
   func uncheckAll(_ n: Note) {
-    store.editContent(n.id) { note in
-      var lines = note.body.components(separatedBy: "\n")
-      for block in Block.parse(note.body) where block.kind == .text {
-        lines[block.id] = lines[block.id].replacingOccurrences(
-          of: #"^(\s*[-*+] )\[[xX]\]"#, with: "$1[ ]", options: .regularExpression)
-      }
-      note.body = lines.joined(separator: "\n")
-      note.updated = Date()
-    }
+    guard n.canEdit else { return }
+    if current?.id == n.id, let tree = controller.view as? TreeTextView { tree.run("uncheck"); return }
+    do {
+      let session = try TreeEditor(document: n.document.json)
+      let frame = try session.command(action: "uncheck", start: 0, end: 0, value: "")
+      let doc = try DocumentNode.decode(frame.document)
+      edit(n.id) { $0.document = doc; $0.updated = Date() }
+    } catch { message = error.localizedDescription }
   }
   func organize(_ id: UUID, _ command: NoteCommand, folder: UUID? = nil) {
     guard let i = store.db.notes.firstIndex(where: { $0.id == id }) else { return }
@@ -31,15 +30,8 @@ extension Workspace {
     }
   }
   func format(_ style: Style) {
-    guard editable else { return }
-    if style == .link {
-      insertEmbed(.link)
-      return
-    }
-    if style == .table && mode != .rich { mode = .split } else if mode == .preview { mode = .rich }
-    let id = selection
-    DispatchQueue.main.async { [self] in if editable && selection == id { controller.apply(style) }
-    }
+    guard editable, let tree = controller.view as? TreeTextView else { return }
+    tree.format(style)
   }
   func create(body: String = "", attachments: [Attachment] = [], folder: UUID? = nil) {
     let raw = createNote(folder: (folder ?? destination).uuidString, body: body)
@@ -61,7 +53,8 @@ extension Workspace {
   }
   func duplicate(_ n: Note) {
     scope = .folder(n.folder)
-    create(body: n.body, attachments: n.attachments, folder: n.folder)
+    create(attachments: n.attachments, folder: n.folder)
+    if let selection, selection != n.id { edit(selection) { $0.document = n.document } }
   }
   func move(_ id: UUID, to folder: UUID) {
     organize(id, .move, folder: folder)

@@ -223,7 +223,12 @@ import AppKit
     if !pastePlain(.general) { pasteAsPlainText(sender) }
   }
   @discardableResult func pastePlain(_ board: NSPasteboard) -> Bool {
-    guard var value = board.string(forType: .string) else { return false }
+    guard let value = board.string(forType: .string) else { return false }
+    return pasteString(value)
+  }
+
+  func pasteString(_ source: String) -> Bool {
+    var value = source
     let range = selectedRange()
     let row = document.rows[document.index(range.location)]
     if row.source.isEmpty && !row.literal && range.length == 0

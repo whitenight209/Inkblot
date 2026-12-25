@@ -1,7 +1,6 @@
 package com.inkblot.notes
 
 import android.app.Application
-import android.util.AtomicFile
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,8 +13,11 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class Notebook(app: Application) : AndroidViewModel(app) {
-    private val database = File(app.noBackupFilesDir, "inkblot.db")
-    private val file = AtomicFile(File(app.noBackupFilesDir, "notebook.json"))
+    private val database = File(app.noBackupFilesDir, "inkblot-v2.db")
+    private val previous = listOf("inkblot.db", "inkblot.db-wal", "inkblot.db-shm", "inkblot.db-journal",
+        "notebook.json", "notebook.json.bak", "notebook.json.new", "InkblotBlobs").map { File(app.noBackupFilesDir, it) }
+    var needsReset by mutableStateOf(!database.exists() && previous.any { it.exists() })
+        private set
     private val settings = app.getSharedPreferences("sync", 0)
     private val writes = Mutex()
     private var saveJob: Job? = null
@@ -37,22 +39,31 @@ class Notebook(app: Application) : AndroidViewModel(app) {
     var status by mutableStateOf(if (enabled) "연결 대기" else "이 기기에 저장")
     var problem by mutableStateOf("")
 
-    init {
+    init { if (!needsReset) open(false) }
+
+    fun reset() {
+        if (!needsReset) return
+        needsReset = false
+        open(true)
+    }
+
+    private fun open(reset: Boolean) {
         viewModelScope.launch {
             try {
                 val state = withContext(Dispatchers.IO) {
+                    if (reset) {
+                        check(!database.exists())
+                        for (item in previous) if (item.exists()) check(item.deleteRecursively())
+                        check(settings.edit().remove("lastSuccess").commit())
+                    }
                     if (database.exists()) {
                         val sync = uniffi.inkcore.loadSync(database.path)
                         val state = sync?.let { JsonParser.parseString(it).asJsonObject } ?: JsonObject()
                         state.add("local", JsonParser.parseString(uniffi.inkcore.loadLibrary(database.path)))
                         state
-                    } else try {
-                        file.openRead().bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
-                    } catch (e: java.io.FileNotFoundException) {
-                        if (file.baseFile.exists()) throw e
-                        null
-                    }
+                    } else null
                 }
+                if (reset) lastSuccess = 0
                 if (state != null) {
                     db = state.getAsJsonObject("local").checked()
                     if (state.has("remote")) {
@@ -60,10 +71,10 @@ class Notebook(app: Application) : AndroidViewModel(app) {
                         require(state.text("endpoint") == endpoint)
                     }
                 }
-                if (state != null && !database.exists()) persist()
+                if (state == null) persist()
                 ready = true
             } catch (_: Exception) {
-                failure = "보관함을 열 수 없어 원본을 보존했습니다."
+                failure = "보관함을 열 수 없습니다. 저장 공간과 파일 권한을 확인하세요."
             }
         }
     }

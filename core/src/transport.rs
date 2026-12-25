@@ -37,7 +37,7 @@ impl Client {
             return Err(Failure::Invalid);
         }
         Ok(Self {
-            root: format!("{}/v1/", endpoint.trim_end_matches('/')),
+            root: format!("{}/v2/", endpoint.trim_end_matches('/')),
             auth: format!("Bearer {token}"),
         })
     }
@@ -140,7 +140,7 @@ pub fn pull_notes(
     if input.len() as u64 > LIMIT {
         return Err(Failure::Invalid);
     }
-    let payload = sync::decode_wire(input)?;
+    let payload = input;
     let data = if let Some(prev) = base {
         sync::apply_delta(payload, prev)?
     } else {
@@ -163,28 +163,18 @@ pub fn push_notes(
     let res = match (prior, base) {
         (Some(t), Some(b)) => {
             check_tag(&t)?;
-            let payload = sync::encode_wire(sync::make_delta(library.clone(), b)?)?;
-            let r = response(
+            let payload = sync::make_delta(library, b)?;
+            response(
                 put("delta")
                     .set("If-Match", &t)
                     .send_bytes(payload.as_bytes()),
-                &[204, 404, 405, 413],
-            )?;
-            if r.status() == 204 {
-                r
-            } else {
-                response(
-                    put("library")
-                        .set("If-Match", &t)
-                        .send_bytes(library.as_bytes()),
-                    &[204],
-                )?
-            }
+                &[204],
+            )?
         }
         (None, None) => response(
             put("library")
                 .set("If-None-Match", "*")
-                .send_bytes(sync::encode_wire(library)?.as_bytes()),
+                .send_bytes(library.as_bytes()),
             &[204],
         )?,
         _ => return Err(Failure::Invalid),

@@ -8,6 +8,7 @@ mod model;
 mod store;
 mod sync;
 mod transport;
+mod tree;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum Failure {
@@ -51,7 +52,7 @@ fn new_id() -> String {
     Uuid::new_v4().to_string().to_uppercase()
 }
 fn validate(db: &V) -> Result<()> {
-    if db["version"] != 1
+    if db["version"] != 2
         || db["folders"][0]["parent"] != V::Null
         || array(&db["folders"])?.is_empty()
     {
@@ -87,7 +88,10 @@ fn validate(db: &V) -> Result<()> {
         {
             return Err(Failure::Invalid);
         }
-        string(&n["body"])?;
+        if n.get("body").is_some() {
+            return Err(Failure::Invalid);
+        }
+        tree::check(&n["document"])?;
         array(&n["attachments"])?;
     }
     Ok(())
@@ -125,9 +129,9 @@ mod tests {
     use sync::*;
     fn library() -> V {
         let home = new_id();
-        json!({"version":1,"folders":[{"id":home,"name":"메모"}],"smart":[],"notes":[
- {"id":new_id(),"folder":home,"body":"한글 🌱","attachments":[],"created":1,"updated":2,"pinned":false},
- {"id":new_id(),"folder":home,"body":"고정","attachments":[],"created":1,"updated":2,"pinned":true}]})
+        json!({"version":2,"folders":[{"id":home,"name":"메모"}],"smart":[],"notes":[
+ {"id":new_id(),"folder":home,"document":document::encode("한글 🌱"),"attachments":[],"created":1,"updated":2,"pinned":false},
+ {"id":new_id(),"folder":home,"document":document::encode("고정"),"attachments":[],"created":1,"updated":2,"pinned":true}]})
     }
     #[test]
     fn rich_round_trip() {
@@ -163,7 +167,7 @@ mod tests {
         assert_eq!(search_notes(path.clone(), "한글".into()).unwrap().len(), 1);
         let mut bad = db.clone();
         bad["notes"][1]["attachments"] = json!([{}]);
-        bad["notes"][0]["body"] = json!("failed");
+        bad["notes"][0]["document"] = document::encode("failed");
         assert!(save_library(path.clone(), bad.to_string(), None).is_err());
         assert_eq!(parse(&load_library(path.clone()).unwrap()).unwrap(), db);
         db["notes"] = json!([]);
@@ -175,11 +179,7 @@ mod tests {
     fn sync_and_delete() {
         let a = library();
         let mut b = a.clone();
-        b["notes"][0]["body"] = json!("수정");
-        let mut wire = parse(&encode_wire(a.to_string()).unwrap()).unwrap();
-        assert_eq!(wire["notes"][0]["document"]["type"], "doc");
-        wire["notes"][0]["body"] = json!("수정");
-        assert_eq!(parse(&decode_wire(wire.to_string()).unwrap()).unwrap(), b);
+        b["notes"][0]["document"] = document::encode("수정");
         let data = make_delta(b.to_string(), a.to_string()).unwrap();
         assert!(!data.contains("고정"));
         assert_eq!(

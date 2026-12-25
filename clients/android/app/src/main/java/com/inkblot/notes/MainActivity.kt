@@ -38,10 +38,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.gson.JsonObject
-import io.noties.markwon.Markwon
-import io.noties.markwon.ext.tables.TablePlugin
-import io.noties.markwon.ext.tasklist.TaskListPlugin
-import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -84,6 +80,12 @@ class MainActivity : ComponentActivity() {
                         }
 
                         when {
+                            book.needsReset -> AlertDialog(
+                                onDismissRequest = { finish() },
+                                title = { Text("새 보관함 시작") },
+                                text = { Text("이 기기의 이전 메모와 첨부파일을 모두 삭제합니다. 이 작업은 되돌릴 수 없습니다. 서버 주소와 토큰은 유지됩니다.") },
+                                confirmButton = { TextButton({ book.reset() }) { Text("삭제하고 시작") } },
+                                dismissButton = { TextButton({ finish() }) { Text("종료") } })
                             book.failure.isNotEmpty() -> Text(book.failure, Modifier.padding(24.dp))
                             !book.ready -> CircularProgressIndicator(Modifier.padding(24.dp))
                             else -> Workspace(book)
@@ -186,17 +188,12 @@ fun Settings(book: Notebook, close: () -> Unit) {
 fun Editor(book: Notebook, item: JsonObject) {
     BackHandler { book.closeNote() }
     var preview by rememberSaveable { mutableStateOf(item.published || item.deleted) }
-    var source by rememberSaveable { mutableStateOf(false) }
-    var formats by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
-    val manager = LocalFocusManager.current
     var menu by remember { mutableStateOf(false) }
     var move by remember { mutableStateOf(false) }
     val pinned = item.get("pinned").asBoolean
-    val body = item.text("body")
+    val body = item.document
     val exportMd = exportDocument(body, false)
     val exportHtml = exportDocument(body, true)
-    var grid by remember(item.id) { mutableStateOf<GridEdit?>(null) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton({ book.closeNote() }) {
             Icon(Icons.Outlined.ChevronLeft, null)
@@ -208,7 +205,6 @@ fun Editor(book: Notebook, item: JsonObject) {
             ActionIcon(if (preview) Icons.Outlined.Edit else Icons.Outlined.Visibility,
                 if (preview) "편집" else "미리보기") {
                 preview = !preview
-                formats = false
             }
         }
         if (item.deleted) TextButton({
@@ -218,11 +214,6 @@ fun Editor(book: Notebook, item: JsonObject) {
         else Box {
             ActionIcon(Icons.Outlined.MoreHoriz, "메모 메뉴") { menu = true }
             DropdownMenu(menu, { menu = false }) {
-                if (!item.published) DropdownMenuItem({ Text(if (source) "리치 편집" else "Markdown 원문") }, {
-                    source = !source
-                    preview = false
-                    menu = false
-                })
                 DropdownMenuItem({ Text(if (pinned) "고정 해제" else "고정") }, {
                     book.command(item.id, NoteCommand.PIN)
                     menu = false
@@ -253,96 +244,5 @@ fun Editor(book: Notebook, item: JsonObject) {
     Text(SimpleDateFormat("yyyy년 M월 d일 a h:mm", Locale.KOREA).format(stamp),
         Modifier.fillMaxWidth().padding(bottom = 10.dp), textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.outline, fontSize = 13.sp)
-    // Seed the invisible heading before the IME starts composing the first syllable.
-    var value by remember(item.id) {
-        val initial = if (body.isEmpty() && !source) "# " else body
-        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
-    }
-    fun update(next: TextFieldValue) {
-        value = next
-        val updated = if (next.text == "# " && !source) "" else next.text
-        if (updated != item.text("body")) book.change(item.id) { addProperty("body", updated) }
-    }
-    grid?.let { GridDialog(value, it, { grid = null }, ::update) }
-    Column(Modifier.fillMaxSize()) {
-        if (preview) {
-            val context = LocalContext.current
-            val renderer = remember {
-                Markwon.builder(context)
-                    .usePlugin(StrikethroughPlugin.create())
-                    .usePlugin(TablePlugin.create(context))
-                    .usePlugin(TaskListPlugin.create(context))
-                    .build()
-            }
-            val color = MaterialTheme.colorScheme.onBackground.toArgb()
-            AndroidView(factory = { TextView(it).apply { textSize = 18f; setTextIsSelectable(true) } },
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                update = { it.setTextColor(color); renderer.setMarkdown(it, body) })
-        } else {
-            val transform = remember { VisualTransformation { displayText(it.text) } }
-            BasicTextField(value, { next ->
-                val edit = when {
-                    source -> next
-                    else -> continueList(value, next)
-                }
-                update(edit)
-            }, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).focusRequester(focus),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 29.sp,
-                    color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                visualTransformation = if (source) VisualTransformation.None else transform,
-                decorationBox = { field ->
-                    Box(Modifier.fillMaxSize()) {
-                        if (body.isEmpty() && (!source || value.text.isEmpty())) Text(if (source) "Markdown" else "제목",
-                            color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold, fontSize = 28.sp)
-                        field()
-                    }
-                })
-            LaunchedEffect(Unit) { if (body.isEmpty()) focus.requestFocus() }
-        }
-        if (!preview && !source && value.selection.collapsed &&
-            value.text.take(value.selection.start).substringAfterLast('\n') in setOf("/", "# /")) {
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                for ((label, prefix) in listOf("제목" to "# ", "체크" to "- [ ] ", "목록" to "- ",
-                    "번호" to "1. ", "인용" to "> ", "표" to "|", "코드" to "```\n\n```")) {
-                    TextButton({
-                        val pos = value.selection.start
-                        val start = value.text.lastIndexOf('\n', pos - 1) + 1
-                        val plain = TextFieldValue(value.text.removeRange(start, pos), TextRange(start))
-                        if (prefix == "|") { update(plain.table()); grid = value.grid() }
-                        else update(TextFieldValue(plain.text.replaceRange(start, start, prefix),
-                            TextRange(start + if (label == "코드") 4 else prefix.length)))
-                    }) { Text(label) }
-                }
-            }
-        }
-        if (formats && !preview) {
-            HorizontalDivider(thickness = 0.5.dp)
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                for ((title, prefix) in listOf("제목" to "# ", "머리말" to "## ", "본문" to "", "목록" to "- ")) {
-                    TextButton({ update(value.block(prefix)) }) { Text(title) }
-                }
-                ActionIcon(Icons.Outlined.FormatBold, "굵게") { update(value.wrap("**")) }
-                ActionIcon(Icons.Outlined.FormatItalic, "기울임") { update(value.wrap("*")) }
-                ActionIcon(Icons.Outlined.FormatUnderlined, "밑줄") { update(value.wrap("<u>", "</u>")) }
-                ActionIcon(Icons.Outlined.FormatStrikethrough, "취소선") { update(value.wrap("~~")) }
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (!preview) {
-                TextButton({ formats = !formats }) { Text("Aa", fontSize = 21.sp, fontWeight = FontWeight.SemiBold) }
-                ActionIcon(Icons.Outlined.Checklist, "체크리스트 전환") { update(value.block("- [ ] ")) }
-                ActionIcon(Icons.Outlined.GridOn, "표 삽입 또는 편집") {
-                    val current = value.grid()
-                    if (current != null) grid = current
-                    else { update(value.table()); grid = value.grid() }
-                }
-                ActionIcon(Icons.Outlined.Code, if (source) "리치 편집" else "Markdown 원문") { source = !source }
-                ActionIcon(Icons.Outlined.KeyboardHide, "키보드 닫기") { manager.clearFocus(); formats = false }
-            }
-            Attachments(book, item, !preview)
-        }
-    }
+    TreeSurface(book, item, preview || item.published || item.deleted)
 }

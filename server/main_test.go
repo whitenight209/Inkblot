@@ -8,7 +8,7 @@ import (
 
 const token = "01234567890123456789012345678901"
 const id = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
-const db = `{"version":1,"folders":[{"id":"` + id + `","name":"메모"}],"smart":[],"notes":[]}`
+const db = `{"version":2,"folders":[{"id":"` + id + `","name":"메모"}],"smart":[],"notes":[]}`
 
 func TestSync(t *testing.T) {
 	dir := t.TempDir()
@@ -16,7 +16,7 @@ func TestSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const path = "/v1/library"
+	const path = "/v2/library"
 	call := func(method, url, body, tag string, want int) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, url, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -37,6 +37,9 @@ func TestSync(t *testing.T) {
 	if w.Code != 401 {
 		t.Fatal(w.Code)
 	}
+	call("GET", "/v1/library", "", "", 410)
+	call("PUT", "/v1/library", db, "*", 410)
+	call("PUT", path, strings.Replace(db, `"version":2`, `"version":1`, 1), "*", 422)
 	call("GET", path, "", "", 404)
 	call("PUT", path, db, "", 428)
 	tag := call("PUT", path, db, "*", 204).Header().Get("ETag")
@@ -45,10 +48,10 @@ func TestSync(t *testing.T) {
 	call("PUT", path, "{}", tag, 422)
 	call("PUT", path, strings.Replace(db, "메모", "new", 1), tag, 204)
 	call("PUT", path, db, tag, 412)
-	asset := "/v1/Assets/" + id
+	asset := "/v2/Assets/" + id
 	call("PUT", asset, "data", "*", 204)
 	call("PUT", asset, "different", "*", 412)
-	call("PUT", "/v1/Assets/../Library.json", "bad", "*", 404)
+	call("PUT", "/v2/Assets/../Library-v2.json", "bad", "*", 404)
 	s, err = openServer(dir, token)
 	if err != nil {
 		t.Fatal(err)
@@ -81,20 +84,20 @@ func TestDelta(t *testing.T) {
 	const a = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"
 	const b = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"
 	note := func(key, body string) string {
-		return `{"id":"` + key + `","folder":"` + id + `","body":"` + body + `","updated":2,"created":1,"pinned":false,"attachments":[]}`
+		return `{"id":"` + key + `","folder":"` + id + `","document":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"` + body + `"}]}]},"updated":2,"created":1,"pinned":false,"attachments":[]}`
 	}
 	first := strings.Replace(db, `"notes":[]`, `"notes":[`+note(a, "unchanged")+","+note(b, "old")+"]", 1)
-	tag := invoke("PUT", "/v1/library", first, "*", 204).Header().Get("ETag")
+	tag := invoke("PUT", "/v2/library", first, "*", 204).Header().Get("ETag")
 	patch := strings.Replace(db, `"notes":[]`, `"notes":[`+note(b, "new")+`],"noteOrder":["`+a+`","`+b+`"]`, 1)
-	next := invoke("PUT", "/v1/delta", patch, tag, 204).Header().Get("ETag")
-	invoke("PUT", "/v1/delta", patch, tag, 412)
-	got := invoke("GET", "/v1/delta", "", tag, 200).Body.String()
+	next := invoke("PUT", "/v2/delta", patch, tag, 204).Header().Get("ETag")
+	invoke("PUT", "/v2/delta", patch, tag, 412)
+	got := invoke("GET", "/v2/delta", "", tag, 200).Body.String()
 	if strings.Contains(got, "unchanged") || !strings.Contains(got, "new") {
 		t.Fatal(got)
 	}
-	invoke("GET", "/v1/delta", "", next, 304)
-	invoke("PUT", "/v1/delta", db, next, 422)
-	full := invoke("GET", "/v1/library", "", "", 200).Body.String()
+	invoke("GET", "/v2/delta", "", next, 304)
+	invoke("PUT", "/v2/delta", db, next, 422)
+	full := invoke("GET", "/v2/library", "", "", 200).Body.String()
 	if !strings.Contains(full, "unchanged") || !strings.Contains(full, "new") {
 		t.Fatal(full)
 	}

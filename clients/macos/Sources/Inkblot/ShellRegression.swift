@@ -50,41 +50,15 @@
       scope = .all
       await pause()
       let detail = shell.detail
-      detail.modes.selectedSegment = 2
-      detail.modes.performClick(nil)
-      detail.modes.selectedSegment = 2
-      detail.pickPaneMode()
-      await pause()
-      check(
-        detail.split != nil && (detail.editor?.bounds.width ?? 0) > 230
-          && detail.preview?.rows.isEmpty == false, "split preview")
-      snapshot("split")
-      mode = .rich
-      await pause()
+      guard let tree = detail.editor?.documentView as? TreeTextView else { exit(173) }
       let original = current!
-      let block = Block.parse(original.body).first { $0.kind == .table }!
-      detail.table = block
+      tree.run("table")
       await pause()
-      guard let table = window.attachedSheet as? TableEditor else { exit(173) }
-      table.fields[1][0].stringValue = "보존"
-      table.cancel.performClick(nil)
+      check(current?.document != original.document, "insert table")
+      snapshot("tree")
+      tree.run("undo")
       await pause()
-      check(current == original && window.attachedSheet == nil, "table cancel")
-      let request = EmbedRequest(item: Embed.starter(.grid), existing: false, save: { _ in })
-      controller.embedRequest = request
-      await pause()
-      guard let grid = window.attachedSheet as? EmbedPanel else { exit(174) }
-      grid.cellInput.stringValue = "병합 테스트"
-      grid.across.selectItem(at: 1)
-      grid.merge(false)
-      check(
-        grid.grid?.grid.span(0, 1).across == 2 && grid.grid?.grid.cells[0][0] == "병합 테스트",
-        "grid merge")
-      grid.merge(true)
-      check(grid.grid?.grid.span(0, 1).across == 1, "grid split")
-      grid.cancel.performClick(nil)
-      await pause()
-      check(current == original && controller.embedRequest == nil, "cancel clears panel")
+      check(current?.document == original.document, "undo table")
       NSLog("AppKit shell OK")
     }
   }

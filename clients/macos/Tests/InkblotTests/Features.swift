@@ -137,10 +137,7 @@ struct FeatureTests {
     "attachments":[{"id":"\(UUID())","name":"파일","data":"AQI="}]}]}
     """
   try Data(json.utf8).write(to: url)
-  let db = try Library.read(url)
-  #expect(db.matches(.smart(db.smart[0].id)).count == 1)
-  #expect(db.notes.first?.attachments.first?.data == Data([1, 2]))
-  #expect(db.folders[0].parent == nil)
-  #expect(db.notes[0].status == .draft && db.notes[0].canEdit)
+  defer { try? FileManager.default.removeItem(at: url) }
+  #expect(throws: Error.self) { try Library.read(url) }
   #expect(try Data(contentsOf: url) == Data(json.utf8))
 }

@@ -27,7 +27,16 @@ import Combine
     installMenus()
     Task {
       let root = Session.demo ?? URL.applicationSupportDirectory.appending(path: "InkblotNative")
-      let loaded = await Store.open(root.appending(path: Session.demo == nil ? "inkblot.db" : "Library.json"))
+      if Session.demo == nil {
+        do {
+          guard try Self.prepareLibrary(root) else { NSApp.terminate(nil); return }
+        } catch {
+          NSAlert(error: error).runModal()
+          NSApp.terminate(nil)
+          return
+        }
+      }
+      let loaded = await Store.open(root.appending(path: Session.demo == nil ? "inkblot-v2.db" : "Library.json"))
       Session.seed(loaded)
       Self.store = loaded
       guard loaded.loaded else {
@@ -230,7 +239,7 @@ enum Mode: String, CaseIterable {
     do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
     let notes = db.notes
     let file = store.url
-    let indexed = !store.dirty && file.lastPathComponent == "inkblot.db"
+    let indexed = !store.dirty && file.pathExtension == "db"
       && FileManager.default.fileExists(atPath: file.path)
     guard let found = await DocumentWork.run({
       let ids = indexed ? (try? searchNotes(path: file.path, query: request.query)) ?? [] : []

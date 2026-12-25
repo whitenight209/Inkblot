@@ -131,10 +131,7 @@ extension LiveMarkdownTests {
     #expect(v.document.source == "### 변경")
     #expect(v.string == "변경")
     v.insertNewline(nil)
-    let board = NSPasteboard.withUniqueName()
-    defer { board.releaseGlobally() }
-    board.setString("https://youtu.be/abcdefghijk", forType: .string)
-    #expect(v.pastePlain(board))
+    #expect(v.pasteString("https://youtu.be/abcdefghijk"))
     #expect(v.document.rows[1].embed?.kind == .youtube)
     type("후속 입력", in: v)
     #expect(v.document.source.hasSuffix("\n후속 입력"))

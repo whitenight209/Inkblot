@@ -53,7 +53,8 @@ pub fn merge_library(local: String, remote: String, base: Option<String>) -> Res
                     let mut copy = e.clone();
                     copy["id"] = json!(new_id());
                     if key == "notes" {
-                        copy["body"] = json!(format!("충돌 사본\n{}", string(&e["body"])?))
+                        copy["document"]["content"].as_array_mut().ok_or(Failure::Invalid)?
+                            .insert(0, json!({"type":"paragraph","content":[{"type":"text","text":"충돌 사본"}]}));
                     } else {
                         copy["name"] = json!(format!("{} (충돌 사본)", string(&e["name"])?))
                     }
@@ -120,41 +121,4 @@ pub fn apply_delta(payload: String, base: String) -> Result<String> {
     }
     validate(&next)?;
     Ok(next.to_string())
-}
-
-// Keep the v1 body for released clients. An old Android client can change body
-// while preserving unfamiliar fields, so stale structured text must never win.
-#[uniffi::export]
-pub fn encode_wire(payload: String) -> Result<String> {
-    let mut db = parse(&payload)?;
-    for n in db["notes"].as_array_mut().ok_or(Failure::Invalid)? {
-        let body = string(&n["body"])?;
-        let doc = document::encode(body);
-        n["document"] = doc;
-        n["documentVersion"] = json!(1);
-    }
-    let encoded = db.to_string();
-    // Legacy-sized libraries still need a way to sync when dual representation is too large.
-    if encoded.len() > 128 * 1024 * 1024 {
-        return Ok(payload);
-    }
-    Ok(encoded)
-}
-#[uniffi::export]
-pub fn decode_wire(payload: String) -> Result<String> {
-    let mut db = parse(&payload)?;
-    for n in db["notes"].as_array_mut().ok_or(Failure::Invalid)? {
-        if n.get("documentVersion").is_some() {
-            if n["documentVersion"] != 1 {
-                return Err(Failure::Invalid);
-            }
-            let source = document::decode(&n["document"])?;
-            if n.get("body").is_none() {
-                n["body"] = V::String(source);
-            }
-            n.as_object_mut().unwrap().remove("document");
-            n.as_object_mut().unwrap().remove("documentVersion");
-        }
-    }
-    Ok(db.to_string())
 }

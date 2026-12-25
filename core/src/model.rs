@@ -13,7 +13,7 @@ fn now() -> f64 {
 #[uniffi::export]
 pub fn create_note(folder: String, body: String) -> String {
     let timestamp = now();
-    json!({"id":new_id(),"folder":folder,"body":body,"attachments":[],"pinned":false,
+    json!({"id":new_id(),"folder":folder,"document":document::encode(&body),"attachments":[],"pinned":false,
         "publication":"draft","created":timestamp,"updated":timestamp})
     .to_string()
 }

@@ -17,37 +17,14 @@ enum Criterion: String, CaseIterable, Codable {
     case .attachment: !n.attachments.isEmpty
     case .sketch: n.attachments.contains { $0.strokes != nil }
     case .tag: !n.tags.isEmpty
-    case .table:
-      (n.body.contains("|") || n.body.contains(Embed.gridPrefix))
-        && Block.parse(n.body).contains {
-          $0.kind == .table || ($0.kind == .embed && Embed.parse($0.source)?.kind == .grid)
-        }
-    case .task, .done:
-      Self.checklist(n.body, done: self == .done)
+    case .task, .done, .table:
+      (try? documentContains(document: n.document.json, feature: String(describing: self))) ?? false
     case .today, .week, .month:
       (Calendar.current.dateComponents(
         [.day], from: Calendar.current.startOfDay(for: n.updated),
         to: Calendar.current.startOfDay(for: now)
       ).day ?? 100) < (self == .today ? 1 : self == .week ? 7 : 30)
     }
-  }
-  private static func checklist(_ text: String, done: Bool) -> Bool {
-    guard text.utf8.contains(91) else { return false }
-    func test(_ line: Substring) -> Bool {
-      guard let match = line.firstMatch(of: /^\s*[-*+] \[([ xX])\]/) else { return false }
-      return (match.1 != " ") == done
-    }
-    // Fenced code and tables can contain checkbox-looking text.
-    if text.utf8.contains(13) || text.contains("|") || text.contains("```") || text.contains("~~~")
-    {
-      return Block.parse(text).contains { $0.kind == .text && test($0.source[...]) }
-    }
-    var rest = text[...]
-    while let end = rest.firstIndex(of: "\n") {
-      if test(rest[..<end]) { return true }
-      rest = rest[rest.index(after: end)...]
-    }
-    return test(rest)
   }
 }
 extension Smart {
@@ -66,8 +43,8 @@ extension Smart {
 }
 extension Note {
   var searchable: String {
-    if attachments.isEmpty { return body }
-    return ([body] + attachments.flatMap { [$0.name, $0.recognized ?? ""] }).joined(separator: "\n")
+    if attachments.isEmpty { return document.plain }
+    return ([document.plain] + attachments.flatMap { [$0.name, $0.recognized ?? ""] }).joined(separator: "\n")
   }
 }
 extension Library {

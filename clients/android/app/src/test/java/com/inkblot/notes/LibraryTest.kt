@@ -6,8 +6,7 @@ import org.junit.Test
 
 class LibraryTest {
     private val original = library().apply {
-        getAsJsonArray("notes").add(note(folders.first().id).apply {
-            addProperty("body", "한글 메모")
+        getAsJsonArray("notes").add(note(folders.first().id, "한글 메모").apply {
             addProperty("futureKey", "preserve")
             getAsJsonArray("attachments").add(JsonObject().apply {
                 addProperty("id", uuid())
@@ -30,10 +29,10 @@ class LibraryTest {
     @Test fun simultaneousEditsPreserveBothAndRetryIsStable() {
         val local = original.deepCopy()
         val remote = original.deepCopy()
-        local.notes.first().addProperty("body", "Android")
-        remote.notes.first().addProperty("body", "Mac")
+        local.notes.first().add("document", note(original.folders.first().id, "Android")["document"])
+        remote.notes.first().add("document", note(original.folders.first().id, "Mac")["document"])
         val merged = merge(local, remote, original)
-        assertEquals(listOf("Mac", "충돌 사본\nAndroid"), merged.notes.map { it.text("body") })
+        assertEquals(listOf("Mac", "충돌 사본\nAndroid"), merged.notes.map { it.plain })
         assertEquals(2, merged.notes.map { it.id }.distinct().size)
         assertEquals(merged, merge(merged, remote, remote))
     }

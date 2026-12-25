@@ -9,5 +9,5 @@ CREATE TABLE tags(note TEXT REFERENCES notes ON DELETE CASCADE,tag TEXT,PRIMARY 
 CREATE TABLE change_log(seq INTEGER PRIMARY KEY,note TEXT,action TEXT);
 CREATE VIRTUAL TABLE notes_fts USING fts5(id UNINDEXED,body,tokenize='unicode61');
 CREATE TRIGGER remove_fts AFTER DELETE ON notes BEGIN DELETE FROM notes_fts WHERE id=OLD.id; END;
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 COMMIT;

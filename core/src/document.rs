@@ -155,6 +155,7 @@ fn render(node: &V) -> Result<String> {
                         "italic" => format!("*{t}*"),
                         "strike" => format!("~~{t}~~"),
                         "underline" => format!("<u>{t}</u>"),
+                        "highlight" => format!("=={t}=="),
                         "code" => format!("`{t}`"),
                         "link" => format!("[{t}]({})", string(&mark["attrs"]["href"])?),
                         _ => return Err(Failure::Invalid),

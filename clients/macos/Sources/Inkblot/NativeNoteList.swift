@@ -138,14 +138,12 @@ import AppKit
       folder: model.showFolder ? folderNames[n.folder] : nil)
   }
   func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
-    guard rows.indices.contains(row), let n = rows[row].note, let model else { return }
+    guard rows.indices.contains(row), let n = rows[row].note, model != nil else { return }
     let key = ObjectIdentifier(rowView)
     warming[key]?.cancel()
-    let cache = model.workspace.controller.cache
     warming[key] = Task { [weak self] in
       guard !Task.isCancelled else { return }
       self?.model?.reveal(n.id)
-      if n.canEdit { await cache.warm(n.body) }
     }
   }
   func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {

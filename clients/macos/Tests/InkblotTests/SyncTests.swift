@@ -82,7 +82,7 @@ struct SyncTests {
     for path in db.mediaPaths {
       #expect(try Data(contentsOf: other.appending(path: path)) == Data(path.utf8))
     }
-    try db.write(other.appending(path: "Library.json"))
+    try db.write(other.appending(path: "inkblot-v2.db"))
     try b.remember(state)
     #expect(try b.load()?.tag == sent.tag)
     let unchanged = try await b.pull(state)

@@ -124,7 +124,6 @@ extension Delegate: NSMenuDelegate {
     view.command("사이드바 전환", "s", [.command, .control]) { [weak self] in
       self?.workspace?.shell.toggleSidebar(nil)
     }
-    view.command("Markdown 보기 전환", "p", [.command, .shift]) { post(Action.mode) }
     view.command("목록 / 갤러리") { [weak self] in self?.workspace?.gallery.toggle() }
     view.addItem(
       withTitle: "전체 화면 전환", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"
@@ -318,7 +317,7 @@ extension Delegate: NSMenuDelegate {
     case "table": w.format(.table)
     case "share":
       if w.editable, let n = w.current {
-        picker = NSSharingServicePicker(items: [n.body])
+        picker = NSSharingServicePicker(items: [n.document.plain])
         picker?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       }
     case "format":
@@ -327,9 +326,8 @@ extension Delegate: NSMenuDelegate {
         if (w.controller.view as? RichView)?.active(style) == true { item.state = .on }
       }
     case "insert":
-      for kind in InsertKind.allCases {
-        menu.command(kind.rawValue) { w.insertEmbed(kind) }.image = NSImage(
-          systemSymbolName: kind.symbol, accessibilityDescription: nil)
+      for (title, action) in TreeTextView.actions {
+        menu.command(title) { (w.controller.view as? TreeTextView)?.run(action) }
       }
     case "file":
       menu.command("첨부 파일 추가…") { w.perform(.attach) }

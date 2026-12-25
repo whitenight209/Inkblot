@@ -54,7 +54,7 @@ fun ImportDocument(book: Notebook) {
 }
 
 @Composable
-fun exportDocument(body: String, html: Boolean): () -> Unit {
+fun exportDocument(document: String, html: Boolean): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val mime = if (html) "text/html" else "text/markdown"
@@ -62,6 +62,7 @@ fun exportDocument(body: String, html: Boolean): () -> Unit {
         if (uri != null) scope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    val body = uniffi.inkcore.documentMarkdown(document)
                     val data = if (html) "<!doctype html><meta charset=utf-8>" +
                         uniffi.inkcore.markdownHtml(body) else body
                     requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(data) }
@@ -72,55 +73,4 @@ fun exportDocument(body: String, html: Boolean): () -> Unit {
         }
     }
     return { save.launch(if (html) "Inkblot.html" else "Inkblot.md") }
-}
-
-data class GridEdit(val start: Int, val end: Int, val cells: List<List<String>>)
-fun TextFieldValue.grid(): GridEdit? {
-    val rows = text.split('\n')
-    val current = text.take(selection.start).count { it == '\n' }
-    fun isRow(index: Int) = rows.getOrNull(index)?.let { it.startsWith("|") && it.endsWith("|") && it.length >= 3 } == true
-    if (!isRow(current)) return null
-    var first = current
-    var last = current
-    while (isRow(first - 1)) first--
-    while (isRow(last + 1)) last++
-    val grid = rows.subList(first,last+1).map { it.drop(1).dropLast(1).split('|').map(String::trim) }
-    if (grid.size < 2 || grid[1].any { it != "---" } || grid.any { it.size != grid[0].size } ||
-        grid.size > 50 || grid[0].size > 12 || rows.subList(first,last+1).any { it.contains("\\|") }) return null
-    val start = rows.take(first).sumOf { it.length + 1 }
-    return GridEdit(start, start + rows.subList(first,last+1).joinToString("\n").length,
-        grid.filterIndexed { i,_ -> i != 1 })
-}
-
-@Composable
-fun GridDialog(value: TextFieldValue, grid: GridEdit, close: () -> Unit, apply: (TextFieldValue) -> Unit) {
-    var cells by remember { mutableStateOf(grid.cells) }
-    AlertDialog(onDismissRequest = close, title = { Text("표 편집") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
-            cells.forEachIndexed { row, entries ->
-                Row {
-                    entries.forEachIndexed { col, text ->
-                        OutlinedTextField(text, { input ->
-                            if (input.none { it == '|' || it == '\n' || it == '\r' })
-                                cells = cells.mapIndexed { i, r -> if (row != i) r else
-                                    r.mapIndexed { j, old -> if (j == col) input else old } }
-                        }, Modifier.width(128.dp), singleLine = true)
-                    }
-                }
-            }
-            Row {
-                TextButton({ cells = cells + listOf(List(cells.first().size) { "" }) },
-                    enabled = cells.size < 49) { Text("행 추가") }
-                TextButton({ cells = cells.map { it + "" } }, enabled = cells.first().size < 12) { Text("열 추가") }
-            }
-        }
-    }, confirmButton = {
-        TextButton({
-            val lines = cells.toMutableList()
-            lines.add(1, List(cells.first().size) { "---" })
-            val source = lines.joinToString("\n") { it.joinToString(" | ", "| ", " |") }
-            apply(TextFieldValue(value.text.replaceRange(grid.start, grid.end, source), TextRange(grid.start + 2)))
-            close()
-        }) { Text("완료") }
-    }, dismissButton = { TextButton(close) { Text("취소") } })
 }

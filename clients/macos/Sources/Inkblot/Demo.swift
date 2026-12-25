@@ -61,7 +61,7 @@ enum Session {
       Note(
         folder: db.folders[0].id,
         body:
-          "Markdown 사용법\n⌘⇧P로 보기 전환\n\n**굵게** · *기울임* · ==강조==\n\n```swift\nlet pen = 1\n```\n#독서"),
+          "서식 사용법\n상단 서식 메뉴를 열어 보세요\n\n**굵게** · *기울임* · ==강조==\n\n```swift\nlet pen = 1\n```\n#독서"),
       Note(folder: travel.id, body: "강릉 여행\n바다를 따라 걷는 길\n- [ ] 기차 예약\n#산책"),
       Note(folder: work.id, body: "디자인 회의\n목요일 오후 3시", updated: Date().addingTimeInterval(-86400)),
       Note(

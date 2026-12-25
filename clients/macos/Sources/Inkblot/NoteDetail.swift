@@ -1,6 +1,6 @@
 import AppKit
 
-@MainActor final class NoteDetail: NSView, NSSplitViewDelegate {
+@MainActor final class NoteDetail: NSView {
   weak var w: Workspace?
   let bodyPane = NSView()
   let date = NSTextField(labelWithString: "")
@@ -9,26 +9,18 @@ import AppKit
   let transition = ClickButton("") {}
   let create = ClickButton("새로운 메모") {}
   let attachments = NSStackView()
-  let modes = NSSegmentedControl(
-    labels: Mode.allCases.map { $0.rawValue }, trackingMode: .selectOne, target: nil, action: nil)
   let head = NSStackView(), foot = NSStackView()
   var noteID: UUID?
   var mode: Mode?
   var locked = false
   var editor: NSScrollView?
-  var source: Editor.Coordinator?
-  var preview: Preview?
-  var split: NSSplitView?
-  var fraction: CGFloat = 0.5
-  var previous: String?
+  var previous: DocumentNode?
   var previousSize: Double?
   var countTask: Task<Void, Never>?
   var count: Int?
   var files: [UUID] = []
   var panel: NSWindow?
   var panelID: UUID?
-  var table: Block? { didSet { w?.invalidate() } }
-  let tableID = UUID()
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
@@ -39,9 +31,6 @@ import AppKit
       label.lineBreakMode = .byTruncatingTail
       label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
-    modes.target = self
-    modes.action = #selector(pickPaneMode)
-    modes.controlSize = .small
     transition.handler = { [weak self] in
       guard let w = self?.w, let n = w.current else { return }
       if n.deleted != nil { w.restore(n) } else { w.requestTransition(n) }
@@ -52,7 +41,6 @@ import AppKit
     head.setViews([date], in: .center)
     head.setViews([transition], in: .trailing)
     foot.setViews([length], in: .leading)
-    foot.setViews([modes], in: .trailing)
     for v in [bodyPane, head, foot, attachments, create] {
       addSubview(v)
       v.translatesAutoresizingMaskIntoConstraints = false
@@ -81,33 +69,14 @@ import AppKit
     NSColor.textBackgroundColor.setFill()
     rect.fill()
   }
-  @objc func pickPaneMode() { w?.mode = Mode.allCases[modes.selectedSegment] }
-  func splitView(_ v: NSSplitView, constrainSplitPosition p: CGFloat, ofSubviewAt i: Int) -> CGFloat
-  {
-    fraction =
-      NotePanes.leftWidth(total: v.bounds.width, fraction: p / max(1, v.bounds.width - 1))
-      / max(1, v.bounds.width - 1)
-    return fraction * (v.bounds.width - 1)
-  }
-  func splitView(_ v: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
-    guard v.subviews.count == 2 else { return }
-    let x = NotePanes.leftWidth(total: v.bounds.width, fraction: fraction)
-    v.subviews[0].frame = NSRect(x: 0, y: 0, width: x, height: v.bounds.height)
-    v.subviews[1].frame = NSRect(
-      x: x + 1, y: 0, width: max(0, v.bounds.width - x - 1), height: v.bounds.height)
-  }
   func update(_ w: Workspace) {
     self.w = w
     let note = w.current
     let rebuild = noteID != note?.id || mode != w.mode || locked != !w.editable
     if rebuild {
-      if let editor { RichEditor.dismantleNSView(editor, coordinator: ()) }
       w.controller.view = nil
       bodyPane.subviews.forEach { $0.removeFromSuperview() }
       editor = nil
-      source = nil
-      preview = nil
-      split = nil
       previous = nil
       mode = w.mode
       noteID = note?.id
@@ -123,8 +92,6 @@ import AppKit
     status.textColor = n.status == .published ? .systemGreen : .secondaryLabelColor
     transition.title = n.deleted != nil ? "복구" : locked ? "편집으로 전환" : "게시"
     transition.toolTip = "앱에서 읽기 전용으로 표시 · 웹 공개 없음"
-    modes.isHidden = locked
-    modes.selectedSegment = Mode.allCases.firstIndex(of: w.mode)!
     if rebuild || files != n.attachments.map({ $0.id }) {
       files = n.attachments.map { $0.id }
       attachments.views.forEach { attachments.removeView($0) }
@@ -152,84 +119,36 @@ import AppKit
         attachments.addArrangedSubview(button)
       }
     }
-    let changed = previous?.utf8.elementsEqual(n.body.utf8) != true
-    if changed {
-      countTask?.cancel()
-      count = nil
-      countTask = Task { [weak self] in
-        let total = await DocumentWork.run { n.body.count }
-        guard !Task.isCancelled else { return }
-        self?.count = total
-        self?.updateLength()
+    if previous != n.document || previousSize != w.size {
+      let tree: TreeTextView
+      if let existing = editor?.documentView as? TreeTextView {
+        tree = existing
+      } else {
+        let scroll = TreeTextView.scrollableTextView()
+        guard let view = scroll.documentView as? TreeTextView else { return }
+        tree = view
+        tree.configure(w, note: n)
+        editor = scroll
+        bodyPane.fill(scroll)
+        bodyPane.layoutSubtreeIfNeeded()
+        w.controller.view = tree
       }
+      tree.load(n.document, size: w.size)
+      previous = n.document
+      previousSize = w.size
+      count = n.document.plain.count
     }
     updateLength()
-    if !changed && previousSize == w.size { return }
-    previous = n.body
-    previousSize = w.size
-    let text = w.bodyBinding(n)
-    if !locked && w.mode == .rich {
-      let rich = RichEditor(
-        text: text, controller: w.controller, size: w.size,
-        table: { [weak self] in self?.table = $0 },
-        unsupported: { [weak w] in w?.message = "복잡한 선택 영역은 원문에서 편집해 주세요. 표는 클릭해서 편집할 수 있습니다." })
-      if editor == nil {
-        editor = rich.makeScroll()
-        bodyPane.fill(editor!)
-        bodyPane.layoutSubtreeIfNeeded()
-      }
-      rich.updateNSView(editor!)
-      return
-    }
-    if !locked && w.mode != .preview {
-      let raw = Editor(text: text, controller: w.controller, size: w.size)
-      if editor == nil {
-        let coordinator = raw.makeCoordinator()
-        source = coordinator
-        editor = raw.makeScroll(coordinator: coordinator)
-        if w.mode == .source {
-          bodyPane.fill(editor!)
-          return
-        }
-      }
-      raw.updateNSView(editor!, coordinator: source!)
-      if w.mode == .source { return }
-    }
-    if let preview {
-      preview.open(text, size: w.size, locked: locked)
-      return
-    }
-    let host = Preview(frame: bodyPane.bounds)
-    preview = host
-    host.editTable = { [weak self] block in self?.table = block }
-    host.open(text, size: w.size, locked: locked)
-    if let editor {
-      let panes = PaneSplit(frame: bodyPane.bounds)
-      panes.isVertical = true
-      panes.dividerStyle = .thin
-      panes.addArrangedSubview(editor)
-      panes.addArrangedSubview(host)
-      panes.reset = { [weak self, weak panes] in
-        self?.fraction = 0.5
-        panes?.adjustSubviews()
-      }
-      panes.delegate = self
-      split = panes
-      bodyPane.fill(panes)
-      splitView(panes, resizeSubviewsWithOldSize: .zero)
-    } else {
-      bodyPane.fill(host)
-    }
   }
   func updateLength() {
     length.stringValue =
       (count.map { String($0) + "자" } ?? "…")
       + (locked
-        ? " · 읽기 전용" : w?.store.dirty == true ? " · 저장 중…" : mode == .rich ? " · 빈 줄에서 / 입력" : "")
+        ? " · 읽기 전용" : w?.store.dirty == true ? " · 저장 중…" : mode == .rich ? " · ⌘Z 실행 취소" : "")
   }
   func sheets(_ w: Workspace) {
     let request = w.controller.embedRequest
-    let key = request?.id ?? w.media?.id ?? w.exporting?.id ?? (table == nil ? nil : tableID)
+    let key = request?.id ?? w.media?.id ?? w.exporting?.id
     if let panel {
       if key != panelID { w.window.endSheet(panel) }
       return
@@ -258,28 +177,6 @@ import AppKit
       present(w.mediaPanel(target)) { if w.media?.id == key { w.media = nil } }
     } else if let note = w.exporting {
       present(ExportSheet(note: note)) { w.exporting = nil }
-    } else if let table, let n = w.current, n.canEdit {
-      let lines = n.body.components(separatedBy: "\n")
-      let separator = lines.indices.contains(table.id + 1) ? lines[table.id + 1] : ""
-      let binding = ValueLink<String>(
-        get: { w.bodyBinding(n).wrappedValue },
-        set: { value in
-          if let v = w.controller.view as? RichView, w.selection == n.id, w.editable {
-            v.commit(value, v.selectedRange())
-          } else if w.selection == n.id, w.editable {
-            w.bodyBinding(n).wrappedValue = value
-          }
-        })
-      present(
-        TableEditor(text: binding, block: table, table: MarkdownTable(table, separator: separator))
-      ) { [weak self] in self?.table = nil }
     }
-  }
-}
-
-private final class PaneSplit: NSSplitView {
-  var reset: (() -> Void)?
-  override func mouseDown(with event: NSEvent) {
-    if event.clickCount == 2 { reset?() } else { super.mouseDown(with: event) }
   }
 }

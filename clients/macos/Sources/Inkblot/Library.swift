@@ -23,7 +23,25 @@ enum Publication: String, Codable {
 struct Note: Codable, Identifiable, Hashable {
   var id = UUID()
   var folder: UUID
-  var body = ""
+  var document: DocumentNode
+  init(id: UUID = UUID(), folder: UUID, body: String = "", created: Date = Date(),
+       updated: Date = Date(), attachments: [Attachment] = [], pinned: Bool = false,
+       deleted: Date? = nil, publication: Publication? = .draft) {
+    self.id = id
+    self.folder = folder
+    self.document = DocumentNode.importing(body)
+    self.created = created
+    self.updated = updated
+    self.attachments = attachments
+    self.pinned = pinned
+    self.deleted = deleted
+    self.publication = publication
+  }
+  // Only import/export and the demo fixtures need Markdown.
+  var body: String {
+    get { (try? documentMarkdown(document: document.json)) ?? document.plain }
+    set { document = DocumentNode.importing(newValue) }
+  }
   var created = Date()
   var updated = Date()
   var attachments = [Attachment]()
@@ -40,22 +58,14 @@ struct Note: Codable, Identifiable, Hashable {
   var status: Publication { publication ?? .draft }
   var canEdit: Bool { deleted == nil && status == .draft }
   var lines: [String] {
-    body.split(maxSplits: 4, whereSeparator: \.isNewline).prefix(4).map {
-      let raw = String($0)
-      return Embed.parse(raw)?.title ?? RichRow(raw).content.string
-    }
+    document.plain.split(maxSplits: 4, whereSeparator: \.isNewline).prefix(4).map(String.init)
   }
-  var title: String {
-    guard let line = body.split(maxSplits: 1, whereSeparator: \.isNewline).first else {
-      return "새로운 메모"
-    }
-    let raw = String(line)
-    return Embed.parse(raw)?.title ?? RichRow(raw).content.string
-  }
+  var title: String { lines.first ?? "새로운 메모" }
   var snippet: String { lines.dropFirst().joined(separator: " ") }
   var tags: Set<String> {
     // Skip ordinary words without allocating an array of every token.
     var tags = Set<String>()
+    let body = document.plain
     var bytes = body.utf8[...]
     while let offset = bytes.firstIndex(of: 0x23) {
       bytes = bytes[bytes.index(after: offset)...]
@@ -87,7 +97,7 @@ struct Smart: Equatable, Codable, Identifiable {
 }
 struct Library: Codable, Equatable {
   var smart = [Smart]()
-  var version = 1
+  var version = 2
   var folders = [Folder(name: "메모")]
   var notes = [Note]()
   func matches(_ scope: Scope, query: String = "", alphabetical: Bool = false) -> [Note] {
@@ -137,14 +147,10 @@ struct Library: Codable, Equatable {
     try JSONDecoder().decode(Self.self, from: Data(json.utf8)).checked()
   }
   static func read(_ url: URL) throws -> Library {
-    if url.lastPathComponent == "inkblot.db" {
+    if url.pathExtension == "db" {
       let fm = FileManager.default
       if fm.fileExists(atPath: url.path) { return try fromCore(loadLibrary(path: url.path)) }
-      let legacy = url.deletingLastPathComponent().appending(path: "Library.json")
-      guard fm.fileExists(atPath: legacy.path) else { return Library() }
-      let old = try read(legacy)
-      try old.write(url)
-      return try fromCore(loadLibrary(path: url.path))
+      return Library()
     }
     if !FileManager.default.fileExists(atPath: url.path) { return Library() }
     let db = try JSONDecoder().decode(
@@ -154,14 +160,14 @@ struct Library: Codable, Equatable {
   func checked() throws -> Library {
     let db = self
     let ids = Set(db.folders.map(\.id))
-    guard Set(db.smart.map(\.id)).count == db.smart.count, db.validTree, db.version == 1, !ids.isEmpty, ids.count == db.folders.count,
+    guard Set(db.smart.map(\.id)).count == db.smart.count, db.validTree, db.version == 2, !ids.isEmpty, ids.count == db.folders.count,
       Set(db.notes.map(\.id)).count == db.notes.count,
       db.notes.allSatisfy({ ids.contains($0.folder) })
     else { throw CocoaError(.fileReadCorruptFile) }
     return db
   }
   func write(_ url: URL) throws {
-    if url.lastPathComponent == "inkblot.db" {
+    if url.pathExtension == "db" {
       let fm = FileManager.default
       try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       if fm.fileExists(atPath: url.path) {

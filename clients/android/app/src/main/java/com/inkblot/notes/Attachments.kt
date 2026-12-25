@@ -91,7 +91,7 @@ fun Attachments(book: Notebook, item: JsonObject, editable: Boolean) {
     Row {
         if (editable) ActionIcon(Icons.Outlined.AttachFile, "첨부 추가") { pick.launch(arrayOf("*/*")) }
         if (book.enabled) {
-            val body = item.text("body")
+            val body = item.plain
             val media = remember(body) { mediaIn(body) }
             for (file in media) {
                 TextButton({ selectedMedia = file; download.launch(file.name.substringAfterLast('/')) }) {

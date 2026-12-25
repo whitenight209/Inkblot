@@ -20,7 +20,7 @@ import (
 const uuid = "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 
 var idPattern = regexp.MustCompile("^" + uuid + "$")
-var mediaPattern = regexp.MustCompile("^/v1/(Assets/" + uuid + "|Videos/" + uuid + `\.(mp4|m4v|mov))$`)
+var mediaPattern = regexp.MustCompile("^/v2/(Assets/" + uuid + "|Videos/" + uuid + `\.(mp4|m4v|mov))$`)
 
 type server struct {
 	dir, token string
@@ -41,7 +41,7 @@ func openServer(dir, token string) (*server, error) {
 		}
 	}
 	s := &server{dir: dir, token: token}
-	data, err := os.ReadFile(filepath.Join(dir, "Library.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "Library-v2.json"))
 	if err == nil {
 		if !valid(data) {
 			return nil, errors.New("invalid stored library")
@@ -63,8 +63,12 @@ func valid(data []byte) bool {
 			Name       *string
 		}
 		Notes []struct {
-			ID, Folder       string
-			Body             *string
+			ID, Folder string
+			Body       json.RawMessage
+			Document   struct {
+				Type    string
+				Content []json.RawMessage
+			}
 			Created, Updated *float64
 			Pinned           *bool
 			Attachments      []json.RawMessage
@@ -74,7 +78,7 @@ func valid(data []byte) bool {
 			Name, Query *string
 		}
 	}
-	if json.Unmarshal(data, &db) != nil || db.Version != 1 || len(db.Folders) == 0 || db.Folders[0].Parent != "" || db.Notes == nil || db.Smart == nil {
+	if json.Unmarshal(data, &db) != nil || db.Version != 2 || len(db.Folders) == 0 || db.Folders[0].Parent != "" || db.Notes == nil || db.Smart == nil {
 		return false
 	}
 	parents := map[string]string{}
@@ -112,7 +116,7 @@ func valid(data []byte) bool {
 		}
 	}
 	for _, n := range db.Notes {
-		if _, ok := parents[n.Folder]; !ok || !unique(n.ID) || n.Body == nil || n.Created == nil || n.Updated == nil || n.Pinned == nil || n.Attachments == nil {
+		if _, ok := parents[n.Folder]; !ok || !unique(n.ID) || n.Body != nil || n.Document.Type != "doc" || len(n.Document.Content) == 0 || n.Created == nil || n.Updated == nil || n.Pinned == nil || n.Attachments == nil {
 			return false
 		}
 	}
@@ -130,19 +134,23 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	delta := r.URL.Path == "/v1/delta"
-	library := r.URL.Path == "/v1/library" || delta
+	if strings.HasPrefix(r.URL.Path, "/v1/") {
+		w.WriteHeader(410)
+		return
+	}
+	delta := r.URL.Path == "/v2/delta"
+	library := r.URL.Path == "/v2/library" || delta
 	if library {
 		w.Header().Set("X-Inkblot-Delta", "1")
 	}
-	name := "Library.json"
+	name := "Library-v2.json"
 	limit := int64(128 << 20)
 	if !library {
 		if !mediaPattern.MatchString(r.URL.Path) {
 			w.WriteHeader(404)
 			return
 		}
-		name = strings.TrimPrefix(r.URL.Path, "/v1/")
+		name = strings.TrimPrefix(r.URL.Path, "/v2/")
 		limit = 2 << 30
 	}
 	path := filepath.Join(s.dir, name)

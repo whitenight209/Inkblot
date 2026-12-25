@@ -8,7 +8,7 @@ extension Library {
   var mediaPaths: Set<String> {
     var paths = Set<String>()
     for note in notes {
-      for line in note.body.split(whereSeparator: \.isNewline) {
+      for line in note.document.plain.split(whereSeparator: \.isNewline) {
         guard let card = Embed.parse(String(line)) else { continue }
         if card.kind == .video, let name = ClipStore.localName(card.address) {
           paths.insert("Videos/" + name)
@@ -44,7 +44,6 @@ struct SyncClient {
   let root: URL
   let endpoint: URL
   let token: String
-  private var stateFile: URL { root.appending(path: "SyncState.json") }
 
   init(root: URL, endpoint: URL, token: String) throws {
     guard validServer(endpoint: endpoint.absoluteString, token: token)
@@ -54,7 +53,7 @@ struct SyncClient {
     self.token = token
   }
 
-  private var database: String { root.appending(path: "inkblot.db").path }
+  private var database: String { root.appending(path: "inkblot-v2.db").path }
   func load() throws -> State? {
     if FileManager.default.fileExists(atPath: database), let json = try loadSync(path: database) {
       let state = try JSONDecoder().decode(State.self, from: Data(json.utf8))
@@ -62,20 +61,13 @@ struct SyncClient {
       _ = try state.library.checked()
       return state
     }
-    guard FileManager.default.fileExists(atPath: stateFile.path) else { return nil }
-    let state = try JSONDecoder().decode(State.self, from: Data(contentsOf: stateFile))
-    guard state.endpoint == endpoint,
-      FileManager.default.fileExists(atPath: root.appending(path: "Library.json").path)
-    else { throw Failure("동기화 서버 또는 보관함 변경 확인 필요") }
-    _ = try state.library.checked()
-    return state
+    return nil
   }
 
   func remember(_ state: State) throws {
     let data = try JSONEncoder().encode(state)
-    if FileManager.default.fileExists(atPath: database) {
-      try saveSync(path: database, state: String(decoding: data, as: UTF8.self))
-    } else { try data.write(to: stateFile, options: .atomic) }
+    guard FileManager.default.fileExists(atPath: database) else { throw Failure("로컬 보관함이 없습니다.") }
+    try saveSync(path: database, state: String(decoding: data, as: UTF8.self))
   }
 
   func testConnection() async throws {
