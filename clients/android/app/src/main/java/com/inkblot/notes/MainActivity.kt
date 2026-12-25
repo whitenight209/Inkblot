@@ -49,6 +49,7 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val book by viewModels<Notebook>()
+    private val updates by viewModels<Updater>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,6 +58,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (!book.ready) delay(100)
                 while (true) {
+                    updates.check()
                     book.sync()
                     delay(15000)
                 }
@@ -73,6 +75,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = colors.background) {
                     Column(Modifier.safeDrawingPadding().imePadding()) {
+                        UpdateBanner(book)
                         if (book.problem.isNotEmpty()) TextButton(onClick = { book.save() }) {
                             Text(book.problem + " 다시 저장", color = colors.error)
                         }
@@ -99,9 +102,10 @@ fun Settings(book: Notebook, close: () -> Unit) {
     var url by remember { mutableStateOf(book.endpoint) }
     var token by remember { mutableStateOf(book.token) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = close, title = { Text("개인 서버 동기화") },
+    AlertDialog(onDismissRequest = close, title = { Text("Thoth 설정") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                UpdateSettings()
                 Text("연결하면 휴지통과 첨부를 포함한 전체 보관함을 서버와 병합합니다.")
                 OutlinedTextField(url, { url = it }, label = { Text("서버 주소") },
                     placeholder = { Text("https://sync.example.com") }, singleLine = true)

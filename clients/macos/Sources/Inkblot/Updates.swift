@@ -12,7 +12,7 @@ struct ReleaseInfo: Decodable {
   let prerelease: Bool
   let assets: [Asset]
   var version: String { String(tag_name.dropFirst()) }
-  var filename: String { "Inkblot-\(version)-macOS-arm64.zip" }
+  var filename: String { "Thoth-\(version)-macOS-arm64.zip" }
 
   static func parts(_ value: String) throws -> [Int] {
     let pieces = value.components(separatedBy: ".")
@@ -44,7 +44,7 @@ enum UpdateError: String, LocalizedError {
 
 enum UpdateFeed {
   static let page = URL(string: "https://github.com/whitenight209/Inkblot/releases/latest")!
-  static let publicKey = Data(base64Encoded: "t19XOPfVusoSkBGNFka56OfnujoEsSB32gL+dCD9hJA=")!
+  static let publicKey = Data(base64Encoded: "vaCa+c0MhSO9GBkyVHI1zxbBmPhoFDH9ZoYCotWtRps=")!
   static func run(_ tool: String, _ arguments: [String], limit: Int = 1024 * 1024) throws -> Data {
     let p = Process()
     let pipe = Pipe()
@@ -161,7 +161,7 @@ struct StagedUpdate {
   static let shared = Updates()
   @Published var busy = false
   @Published var status = "업데이트 확인…"
-  @Published var automatic = UserDefaults.standard.bool(forKey: "installSignedUpdates") {
+  @Published var automatic = (UserDefaults.standard.object(forKey: "installSignedUpdates") as? Bool) ?? true {
     didSet {
       UserDefaults.standard.set(automatic, forKey: "installSignedUpdates")
       if !automatic {

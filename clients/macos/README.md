@@ -118,13 +118,25 @@ Swift Testing에서 기존 형식 읽기, 검색, 자동 저장, 하위 폴더, 
 
 검증 절차와 지원 범위는 [검증 기록](ACCEPTANCE.md)을 참고하세요.
 
+## 자동 업데이트
+
+Inkblot의 새 이름은 **Thoth**입니다. 토트 신과 갈대펜을 그린 새 아이콘을 적용했습니다. macOS 14 이상, Apple Silicon용입니다.
+
+### 이번에는 직접 설치하세요
+기존 Inkblot과 초기 Thoth 로컬 빌드에서 업데이트 서명 키가 바뀌었습니다. 아래 **Thoth-0.0.11-macOS-arm64.zip**을 받아 압축을 풀고, 기존 앱을 정상 종료한 뒤 Thoth.app을 응용 프로그램 폴더에 넣으세요. 기존 앱과 동시에 실행하지 마세요. 설치 전에 보관함을 백업하세요. 보관함 경로, 앱 식별자와 동기화 설정은 유지됩니다.
+
+### 다음 버전부터 자동 업데이트
+실행 시와 앱 실행 중 6시간마다 GitHub 정식 버전을 확인합니다. 기본값은 자동 다운로드 및 정상 종료 시 설치입니다. 기존에 명시적으로 지정한 값이 있으면 유지합니다. Thoth 메뉴에서 변경하거나 직접 확인할 수 있습니다. 유효한 Ed25519 서명과 번들 검증을 통과한 업데이트만 적용합니다.
+
+앱은 로컬 임시 서명이며 Apple Developer ID 서명 및 공증이 없어 macOS가 첫 실행을 차단할 수 있습니다. ZIP의 분리 서명은 앱 자체의 업데이트 검증용입니다.
+
 ## 자체 업데이트 배포
 
-[사용 방법](RELEASE-0.0.3.md)을 참고하세요. 기존 Inkblot 업데이트 클라이언트를 지원할 때는 ZIP 안의 번들 이름을 `Inkblot.app`으로 유지합니다. GitHub 최신 정식 릴리즈에 정확한 버전 태그와 ZIP, 분리 서명, SHA256SUMS를 함께 게시합니다. 초안에 파일을 모두 올린 뒤 공개하세요. 빌드 번호와 버전을 올리고 앱의 최종 서명과 ZIP 생성까지 끝낸 후 배포 전용 키로 서명합니다.
+GitHub 최신 정식 릴리스에는 v로 시작하는 macOS 버전 태그와 Thoth.app을 담은 ZIP, 분리 서명, SHA256SUMS를 함께 게시합니다. Android 전용 릴리스는 Latest에서 제외합니다. 초안에 파일을 모두 올리고 검증을 마친 뒤 공개하세요.
 
 ```sh
 swift Tools/SignUpdate.swift "$KEY" "$ZIP"
 INKBLOT_UPDATE_TEST_ZIP="$ZIP" INKBLOT_UPDATE_TEST_VERSION="$VERSION" swift test --filter UpdateTests
 ```
 
-KEY는 체크아웃 외부의 비밀 키 경로입니다. ZIP은 Inkblot-버전-macOS-arm64.zip의 절대 경로이며 VERSION은 v를 제외한 숫자 세 부분입니다. 키와 키 백업은 공개 저장소나 릴리즈에 넣지 마세요. 새 키를 생성하면 기존 설치본은 새 서명을 신뢰하지 않습니다. 게시 후 INKBLOT_UPDATE_TEST_LIVE=1을 추가하면 최신 공개 자산을 직접 받아 대조합니다.
+KEY는 체크아웃 외부의 비밀 키 경로입니다. ZIP은 Thoth-버전-macOS-arm64.zip의 절대 경로이며 VERSION은 v를 제외한 숫자 세 부분입니다. 키와 키 백업은 공개 저장소나 릴리즈에 넣지 마세요. 새 키를 생성하면 기존 설치본은 새 서명을 신뢰하지 않습니다. 게시 후 INKBLOT_UPDATE_TEST_LIVE=1을 추가하면 최신 공개 자산을 직접 받아 대조합니다.

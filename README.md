@@ -6,6 +6,12 @@
 
 Markdown을 입력하면서 같은 화면에서 서식을 확인하는 로컬 메모 앱입니다. 메모를 게시하면 이 Mac에서 읽기 전용 미리보기로 열립니다. 웹에 공개되지 않습니다. 기본값은 로컬 저장이며 [개인 동기화 서버](server/README.md)를 설정하면 여러 Mac에서 같은 보관함을 사용할 수 있습니다.
 
+## Thoth 설치와 자동 업데이트
+
+[macOS 0.0.11 다운로드](https://github.com/whitenight209/Inkblot/releases/tag/v0.0.11) · [Android 0.2.2 다운로드](https://github.com/whitenight209/Inkblot/releases/tag/android-v0.2.2)
+
+기존 Inkblot 사용자는 두 플랫폼 모두 이번 버전을 직접 설치하세요. 이후 자동 업데이트는 각 앱에서 관리합니다. macOS는 정상 종료 시 설치하고 Android는 OS 정책에 따라 설치 확인이 필요합니다.
+
 ## Android 클라이언트
 
 Android 8.0 이상에서 Markdown 메모를 작성하고 macOS와 같은 개인 서버에 동기화할 수 있습니다. [빌드, 설치 및 연결 방법](clients/android/README.md)을 참고하세요.

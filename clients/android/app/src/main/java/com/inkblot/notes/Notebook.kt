@@ -84,6 +84,12 @@ class Notebook(app: Application) : AndroidViewModel(app) {
         problem = ""
     }
 
+    suspend fun saveBeforeUpdate() {
+        check(ready && selected == null && !busy)
+        saveJob?.cancelAndJoin()
+        persist()
+    }
+
     fun save(delayMs: Long = 0) {
         if (!ready) return
         saveJob?.cancel()
