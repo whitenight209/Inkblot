@@ -40,3 +40,11 @@ swift Tools/CheckIcon.swift dist/Inkblot.app .build/Small-Icons.png
 ```
 
 이 검사는 번들에서 아이콘을 읽어 해상도와 투명도를 확인하고 macOS가 반환한 앱 아이콘을 밝고 어두운 배경에 그립니다.
+
+## 클라이언트 릴리즈
+
+모든 정식 릴리즈에 macOS ZIP과 업데이트 서명, Android APK, 기존 Thoth 사용자를 위한 동일한 파일 3개와 SHA256SUMS를 함께 첨부합니다. 두 플랫폼의 자동 업데이트를 위해 `v<macOS 버전>`과 `android-v<Android 버전>` 태그를 유지합니다. GitHub Latest는 macOS 태그로 지정합니다.
+
+1. 두 앱의 버전과 빌드 번호를 올립니다. 변경 사항을 커밋하고 원격 저장소에 반영합니다.
+2. 서명 키가 준비된 Mac에서 `./release-clients.sh`를 실행하면 빌드와 검증 결과가 `release/`에 생성됩니다. 로컬 실행은 GitHub에 파일을 보내지 않습니다.
+3. 게시할 때는 저장소 루트에서 `./release-clients.sh --publish 릴리즈노트.md`를 실행합니다. 두 초안의 첨부 파일 목록과 SHA-256이 로컬 결과와 일치해야 공개됩니다. 검증 실패 시 GitHub 초안을 확인하세요.

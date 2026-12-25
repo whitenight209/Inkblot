@@ -43,6 +43,10 @@ fun Workspace(book: Notebook) {
     var adding by remember { mutableStateOf(false) }
     val current = book.db.notes.find { it.id == book.selected }
     val scroll = rememberLazyListState()
+    if (settings) {
+        Settings(book) { settings = false }
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 900.dp
         val showFolders = wide || (folders && current == null)
@@ -52,7 +56,7 @@ fun Workspace(book: Notebook) {
             if (showFolders) {
                 Column(if (wide) Modifier.fillMaxHeight().width(220.dp) else Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ActionIcon(Icons.Outlined.Settings, "동기화 설정") { settings = true }
+                        ActionIcon(Icons.Outlined.Settings, "동기화 설정") { if (book.selected != null) book.closeNote(); settings = true }
                         Spacer(Modifier.weight(1f))
                         if (book.enabled && !book.busy && current == null)
                             ActionIcon(Icons.Outlined.Refresh, "지금 동기화") { book.sync() }
@@ -79,7 +83,7 @@ fun Workspace(book: Notebook) {
                         Spacer(Modifier.weight(1f))
                         if (book.enabled && !book.busy && current == null)
                             ActionIcon(Icons.Outlined.Refresh, "지금 동기화") { book.sync() }
-                        if (!wide) ActionIcon(Icons.Outlined.Settings, "동기화 설정") { settings = true }
+                        if (!wide) ActionIcon(Icons.Outlined.Settings, "동기화 설정") { if (book.selected != null) book.closeNote(); settings = true }
                     }
                     Heading(when (book.scope) {
                         "" -> "모든 메모"
@@ -129,7 +133,6 @@ fun Workspace(book: Notebook) {
             }
         }
     }
-    if (settings) Settings(book) { settings = false }
     if (adding) {
         var name by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { adding = false }, title = { Text("새 폴더") },

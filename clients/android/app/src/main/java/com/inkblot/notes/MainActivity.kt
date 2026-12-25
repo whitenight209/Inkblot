@@ -41,6 +41,8 @@ import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.TablePlugin
 import io.noties.markwon.ext.tasklist.TaskListPlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -101,28 +103,82 @@ class MainActivity : ComponentActivity() {
 fun Settings(book: Notebook, close: () -> Unit) {
     var url by remember { mutableStateOf(book.endpoint) }
     var token by remember { mutableStateOf(book.token) }
-    var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = close, title = { Text("Inkblot 설정") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                UpdateSettings()
-                Text("연결하면 휴지통과 첨부를 포함한 전체 보관함을 서버와 병합합니다.")
-                OutlinedTextField(url, { url = it }, label = { Text("서버 주소") },
-                    placeholder = { Text("https://sync.example.com") }, singleLine = true)
-                OutlinedTextField(token, { token = it }, label = { Text("토큰") },
-                    visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-                if (book.enabled) TextButton({ book.configure("", "", false); close() },
-                    enabled = !book.busy) { Text("동기화 끄기") }
-            }
-        }, confirmButton = {
+    var active by remember { mutableStateOf(book.enabled) }
+    var message by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val address = url.trim().trimEnd('/')
+    val key = token.trim()
+    val changed = address != book.endpoint || key != book.token || active != book.enabled
+    val focus = LocalFocusManager.current
+    BackHandler { close() }
+    Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ActionIcon(Icons.Outlined.ChevronLeft, "설정 닫기", close)
+            Text("설정", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 20.sp)
             TextButton({
+                focus.clearFocus()
                 try {
-                    book.configure(url.trim().trimEnd('/'), token.trim(), true)
-                    close()
-                } catch (e: Exception) { error = e.message ?: "주소와 토큰을 확인하세요." }
-            }, enabled = !book.busy) { Text("연결") }
-        }, dismissButton = { TextButton(close) { Text("취소") } })
+                    book.configure(address, key, active)
+                    url = address
+                    token = key
+                    message = "설정을 저장했습니다."
+                } catch (e: Exception) { message = e.message ?: "주소와 토큰을 확인하세요." }
+            }, enabled = changed && !book.busy && !testing) { Text("저장") }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("개인 서버", fontWeight = FontWeight.SemiBold)
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("동기화", Modifier.weight(1f))
+                        Switch(active, { active = it; message = "" })
+                    }
+                    Text("켜고 저장하면 휴지통과 첨부를 포함한 전체 보관함을 서버와 병합합니다.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(url, { url = it; message = "" }, Modifier.fillMaxWidth(),
+                        label = { Text("서버 주소") }, enabled = !testing,
+                        placeholder = { Text("https://sync.example.com") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    OutlinedTextField(token, { token = it; message = "" }, Modifier.fillMaxWidth(),
+                        label = { Text("토큰") }, enabled = !testing,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    Row {
+                        TextButton({
+                            focus.clearFocus()
+                            testing = true
+                            message = ""
+                            scope.launch {
+                                try {
+                                    val client = Sync(address, key)
+                                    withContext(Dispatchers.IO) { client.testConnection() }
+                                    message = "연결 성공"
+                                } catch (e: IllegalStateException) { message = e.message.orEmpty() }
+                                catch (e: IllegalArgumentException) { message = e.message.orEmpty() }
+                                catch (_: Exception) { message = "연결 실패 · 주소와 네트워크를 확인하세요." }
+                                finally { testing = false }
+                            }
+                        }, enabled = !testing) { Text(if (testing) "확인 중…" else "연결 테스트") }
+                        Spacer(Modifier.weight(1f))
+                        TextButton({ message = ""; book.sync() },
+                            enabled = book.enabled && !changed && !book.busy && !testing) { Text("지금 동기화") }
+                    }
+                    if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
+                    HorizontalDivider()
+                    Text(book.status)
+                    val last = if (book.lastSuccess == 0L) "없음" else
+                        SimpleDateFormat("yyyy.MM.dd HH:mm:ss", Locale.KOREA).format(Date(book.lastSuccess))
+                    Text("마지막 성공 · $last", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text("앱 업데이트", fontWeight = FontWeight.SemiBold)
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.padding(16.dp)) { UpdateSettings() }
+            }
+        }
+    }
 }
 
 @Composable

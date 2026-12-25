@@ -1,5 +1,9 @@
 # Inkblot
 
+## 설정
+
+**Inkblot → 설정…**(⌘,)에서 [개인 서버](../../server/README.md)의 기본 주소와 토큰을 입력하세요. **연결 테스트**는 메모를 보내지 않습니다. **동기화**를 켜고 **저장**하면 전체 보관함을 병합합니다. 같은 창에서 마지막 성공 시각을 확인하고 **지금 동기화**를 실행하거나 자동 업데이트를 관리할 수 있습니다.
+
 [0.0.9 릴리스 노트](RELEASE-0.0.9.md) · [Known Issues](../../KNOWN_ISSUES.md)
 
 AppKit으로 만든 macOS 14 이상용 로컬 Markdown 메모 앱입니다. macOS 26.6.2와 Xcode의 Swift 6.2.4, Apple Silicon에서 빌드했습니다. Swift 패키지에 외부 의존성이 없습니다.

@@ -64,6 +64,11 @@ extension Delegate: NSMenuDelegate {
     app.addItem(
       withTitle: "Inkblot에 관하여", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
+    app.addItem(.separator())
+    app.command("설정…", ",", enabled: Session.demo == nil) { [weak self] in
+      self?.workspace?.showSettings()
+    }
+    app.addItem(.separator())
     app.command("업데이트 확인…") { Updates.shared.check(manual: true) }.tag = 41
     app.command("자동 다운로드 및 종료 시 설치") { Updates.shared.automatic.toggle() }.tag = 42
     app.addItem(.separator())

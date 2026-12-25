@@ -4,6 +4,21 @@ import Testing
 @testable import Inkblot
 
 struct SyncTests {
+  @Test func preferences() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let endpoint = URL(string: "https://example.com/notes")!
+    let token = UUID().uuidString
+    try SyncConfig(endpoint: endpoint, token: token, enabled: nil).write(root)
+    #expect(try SyncConfig.read(root)?.active == true)
+    try SyncConfig(endpoint: endpoint, token: token, enabled: false).write(root)
+    let saved = try #require(try SyncConfig.read(root))
+    #expect(!saved.active && saved.endpoint == endpoint && saved.token == token)
+    let attrs = try fm.attributesOfItem(atPath: root.appending(path: "Sync.json").path)
+    #expect(attrs[.posixPermissions] as? Int == 0o600)
+  }
+
   @Test func merge() throws {
     var base = Library()
     let folder = base.folders[0].id
@@ -36,6 +51,10 @@ struct SyncTests {
     let endpoint = URL(string: "http://127.0.0.1:18787")!
     let a = try SyncClient(root: root, endpoint: endpoint, token: token)
     let b = try SyncClient(root: other, endpoint: endpoint, token: token)
+    try await a.testConnection()
+    let invalid = try SyncClient(root: root, endpoint: endpoint, token: UUID().uuidString)
+    await #expect(throws: SyncClient.Failure.self) { try await invalid.testConnection() }
+    #expect(try await b.pull(nil) == nil)
     var db = Library()
     let asset = UUID().uuidString
     let movie = UUID().uuidString + ".mov"
@@ -55,6 +74,7 @@ struct SyncTests {
     }
     try await a.transfer(db, remote: nil)
     let sent = try await a.push(db, over: nil)
+    try await b.testConnection()
     let received = try await b.pull(nil)
     let state = try #require(received)
     #expect(state.library == db)

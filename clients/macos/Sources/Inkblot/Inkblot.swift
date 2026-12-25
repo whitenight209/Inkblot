@@ -93,6 +93,11 @@ enum Mode: String, CaseIterable {
   let controller = TextController()
   let window: NSWindow
   let shell = MainSplit()
+  let syncStatus = SyncStatus()
+  var settingsWindow: NSWindow?
+  var syncClient: SyncClient?
+  var syncState: SyncClient.State?
+  var syncedRevision: UInt64?
   var subscriptions = Set<AnyCancellable>()
   var visibleRows = 80 { didSet { if oldValue != visibleRows { invalidate() } } }
   var collapsed = Set<UUID>() { didSet { invalidate() } }

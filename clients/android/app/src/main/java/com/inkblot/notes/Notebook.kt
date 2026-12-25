@@ -30,6 +30,8 @@ class Notebook(app: Application) : AndroidViewModel(app) {
     var endpoint by mutableStateOf(settings.getString("endpoint", "").orEmpty())
     var token = settings.getString("token", "").orEmpty()
     var enabled by mutableStateOf(settings.getBoolean("enabled", false))
+    var lastSuccess by mutableLongStateOf(settings.getLong("lastSuccess", 0))
+        private set
     var busy by mutableStateOf(false)
     var status by mutableStateOf(if (enabled) "연결 대기" else "이 기기에 저장")
     var problem by mutableStateOf("")
@@ -144,15 +146,17 @@ class Notebook(app: Application) : AndroidViewModel(app) {
     }
 
     fun configure(url: String, key: String, active: Boolean) {
-        if (active) {
+        check(!busy)
+        if (active || url != endpoint || key != token) {
             Sync(url, key)
             require(base == null || url == endpoint) { "기존 보관함은 다른 서버에 연결할 수 없습니다." }
+            if (url != endpoint) lastSuccess = 0
             endpoint = url
             token = key
         }
         enabled = active
         settings.edit().putString("endpoint", endpoint).putString("token", token)
-            .putBoolean("enabled", enabled).apply()
+            .putBoolean("enabled", enabled).putLong("lastSuccess", lastSuccess).apply()
         status = if (enabled) "연결 대기" else "이 기기에 저장"
         sync()
     }
@@ -186,6 +190,10 @@ class Notebook(app: Application) : AndroidViewModel(app) {
                         base = sent
                         persist()
                     }
+                }
+                if (start == revision) {
+                    lastSuccess = System.currentTimeMillis()
+                    settings.edit().putLong("lastSuccess", lastSuccess).apply()
                 }
                 status = if (start == revision) "동기화됨" else "동기화 대기"
             } catch (e: Exception) {

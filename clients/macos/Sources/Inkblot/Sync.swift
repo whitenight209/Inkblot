@@ -152,6 +152,22 @@ struct SyncClient {
     return http
   }
 
+  func testConnection() async throws {
+    var req = request("library", "HEAD")
+    req.timeoutInterval = 10
+    let (_, response) = try await Self.session.data(for: req)
+    let http = try check(response, [200, 401, 404])
+    if http.statusCode == 401 { throw Failure("인증 실패 · 토큰을 확인하세요.") }
+    if http.statusCode == 200 && http.value(forHTTPHeaderField: "ETag") != nil { return }
+    if http.statusCode == 404 {
+      // An empty server still requires authorization, unlike a missing route.
+      req.setValue(nil, forHTTPHeaderField: "Authorization")
+      let (_, probe) = try await Self.session.data(for: req)
+      if (probe as? HTTPURLResponse)?.statusCode == 401 { return }
+    }
+    throw Failure("서버 주소를 확인하세요.")
+  }
+
   func pull(_ state: State?) async throws -> State? {
     var req = request("library")
     req.setValue(state?.tag, forHTTPHeaderField: "If-None-Match")
@@ -211,67 +227,103 @@ struct SyncClient {
 }
 
 extension Workspace {
+  var syncRoot: URL { store.url.deletingLastPathComponent() }
+
   func startSync() {
-    struct Config: Decodable {
-      let endpoint: URL
-      let token: String
+    do {
+      if let config = try SyncConfig.read(syncRoot) {
+        syncStatus.config = config
+        if config.active { try configure(config, save: false) }
+      }
+    } catch {
+      reportSync("동기화 중지 · " + error.localizedDescription)
     }
-    let root = store.url.deletingLastPathComponent()
-    let file = root.appending(path: "Sync.json")
-    guard FileManager.default.fileExists(atPath: file.path) else { return }
+    Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        guard let self else { return }
+        self.syncNow()
+      }
+    }
+  }
+
+  func configure(_ config: SyncConfig, save: Bool) throws {
+    guard !syncStatus.busy else { throw SyncClient.Failure("동기화 중입니다.") }
+    let client = try config.client(syncRoot)
+    let state = config.active ? try client.load() : nil
+    if !config.active && config.endpoint != syncStatus.config?.endpoint { _ = try client.load() }
+    if save {
+      try config.write(syncRoot)
+      if config.endpoint != syncStatus.config?.endpoint { syncStatus.lastSuccess = nil }
+    }
+    syncStatus.config = config
+    syncClient = config.active ? client : nil
+    syncState = state
+    syncedRevision = nil
+    reportSync(config.active ? "연결 대기" : "이 Mac에 저장")
+    syncNow()
+  }
+
+  private func reportSync(_ message: String) {
+    syncStatus.message = message
+    window.subtitle = message
+  }
+
+  func syncNow() {
+    guard let client = syncClient, !syncStatus.busy else { return }
+    syncStatus.busy = true
+    reportSync("동기화 중…")
     Task {
+      defer { syncStatus.busy = false }
       do {
-        let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: file))
-        let client = try SyncClient(root: root, endpoint: config.endpoint, token: config.token)
-        var state = try client.load()
-        var synced: UInt64?
-        while !Task.isCancelled {
-          do {
-            let remote = try await client.pull(state)
-            if !store.dirty && window.attachedSheet == nil && NSApp.modalWindow == nil
-              && (synced != store.revision || remote?.tag != state?.tag)
-            {
-              let revision = store.revision
-              let local = store.db
-              let merged = try remote?.library.merging(local, since: state?.library) ?? local
-              try await client.transfer(merged, remote: remote?.library)
-              // Never replace edits made while a download was in flight.
-              if store.revision == revision && window.attachedSheet == nil
-                && NSApp.modalWindow == nil
+        let remote = try await client.pull(syncState)
+        if syncedRevision != store.revision || remote?.tag != syncState?.tag {
+          syncedRevision = nil
+          guard !store.dirty, window.attachedSheet == nil, NSApp.modalWindow == nil else {
+            reportSync("동기화 대기 중")
+            return
+          }
+          let revision = store.revision
+          let local = store.db
+          let merged = try remote?.library.merging(local, since: syncState?.library) ?? local
+          try await client.transfer(merged, remote: remote?.library)
+          // Never replace edits made while a download was in flight.
+          if store.revision == revision && window.attachedSheet == nil
+            && NSApp.modalWindow == nil
+          {
+            if merged != local || !FileManager.default.fileExists(atPath: store.url.path) {
+              store.db = merged
+              store.save()
+              if store.dirty { throw SyncClient.Failure("로컬 저장 실패") }
+              if case .folder(let id) = scope, !merged.folders.contains(where: { $0.id == id })
               {
-                if merged != local || !FileManager.default.fileExists(atPath: store.url.path) {
-                  store.db = merged
-                  store.save()
-                  if store.dirty { throw SyncClient.Failure("로컬 저장 실패") }
-                  if case .folder(let id) = scope, !merged.folders.contains(where: { $0.id == id })
-                  {
-                    scope = .all
-                  }
-                  if case .smart(let id) = scope, !merged.smart.contains(where: { $0.id == id }) {
-                    scope = .all
-                  }
-                }
-                let saved = store.revision
-                if let remote, remote.tag != state?.tag {
-                  try client.remember(remote)
-                  state = remote
-                }
-                if merged != remote?.library {
-                  let sent = try await client.push(merged, over: remote)
-                  try client.remember(sent)
-                  state = sent
-                }
-                synced = saved
+                scope = .all
+              }
+              if case .smart(let id) = scope, !merged.smart.contains(where: { $0.id == id }) {
+                scope = .all
               }
             }
-            window.subtitle = synced == store.revision ? "동기화됨" : "동기화 대기 중"
-          } catch {
-            window.subtitle = "동기화 재시도 · " + error.localizedDescription
+            let saved = store.revision
+            if let remote, remote.tag != syncState?.tag {
+              try client.remember(remote)
+              syncState = remote
+            }
+            if merged != remote?.library {
+              let sent = try await client.push(merged, over: remote)
+              try client.remember(sent)
+              syncState = sent
+            }
+            syncedRevision = saved
           }
-          try await Task.sleep(for: .seconds(15))
+        }
+        if syncedRevision == store.revision && !store.dirty {
+          syncStatus.lastSuccess = Date()
+          reportSync("동기화됨")
+        } else {
+          reportSync("동기화 대기 중")
         }
       } catch {
-        window.subtitle = "동기화 중지 · " + error.localizedDescription
+        reportSync("동기화 재시도 · " + error.localizedDescription)
       }
     }
   }
