@@ -31,6 +31,12 @@ struct Note: Codable, Identifiable, Hashable {
   var deleted: Date?
   // A missing key is a legacy draft. Reading it must never trigger a migration write.
   var publication: Publication? = .draft
+  func applying(_ command: NoteCommand, folder: UUID? = nil) throws -> Note {
+    let source = String(decoding: try JSONEncoder().encode(self), as: UTF8.self)
+    let updated = try changeNote(note: source, command: command, folder: folder?.uuidString)
+    return try JSONDecoder().decode(Note.self, from: Data(updated.utf8))
+  }
+
   var status: Publication { publication ?? .draft }
   var canEdit: Bool { deleted == nil && status == .draft }
   var lines: [String] {
@@ -124,7 +130,22 @@ struct Library: Codable, Equatable {
     for i in folders.indices where folders[i].parent == id { folders[i].parent = parent }
     folders.removeAll { $0.id == id }
   }
+  func coreJSON() throws -> String {
+    String(decoding: try JSONEncoder().encode(self), as: UTF8.self)
+  }
+  static func fromCore(_ json: String) throws -> Library {
+    try JSONDecoder().decode(Self.self, from: Data(json.utf8)).checked()
+  }
   static func read(_ url: URL) throws -> Library {
+    if url.lastPathComponent == "inkblot.db" {
+      let fm = FileManager.default
+      if fm.fileExists(atPath: url.path) { return try fromCore(loadLibrary(path: url.path)) }
+      let legacy = url.deletingLastPathComponent().appending(path: "Library.json")
+      guard fm.fileExists(atPath: legacy.path) else { return Library() }
+      let old = try read(legacy)
+      try old.write(url)
+      return try fromCore(loadLibrary(path: url.path))
+    }
     if !FileManager.default.fileExists(atPath: url.path) { return Library() }
     let db = try JSONDecoder().decode(
       Self.self, from: Data(contentsOf: url, options: .mappedIfSafe))
@@ -140,6 +161,22 @@ struct Library: Codable, Equatable {
     return db
   }
   func write(_ url: URL) throws {
+    if url.lastPathComponent == "inkblot.db" {
+      let fm = FileManager.default
+      try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      if fm.fileExists(atPath: url.path) {
+        try saveLibrary(path: url.path, library: coreJSON(), state: nil)
+      } else {
+        let tmp = url.deletingLastPathComponent().appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: tmp) }
+        try saveLibrary(path: tmp.path, library: coreJSON(), state: nil)
+        guard try Library.fromCore(loadLibrary(path: tmp.path)) == self else {
+          throw CocoaError(.fileWriteUnknown)
+        }
+        try fm.moveItem(at: tmp, to: url)
+      }
+      return
+    }
     let data = try JSONEncoder().encode(self)
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -207,7 +244,7 @@ struct Library: Codable, Equatable {
       db.notes[i].deleted == nil, db.notes[i].status == expected
     else { return false }
     var next = db
-    next.notes[i].publication = expected.next
+    next.notes[i] = try next.notes[i].applying(expected == .draft ? .publish : .draft)
     try writer.sync { try next.write(url) }
     db = next
     pending?.cancel()

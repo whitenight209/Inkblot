@@ -57,3 +57,45 @@ func TestSync(t *testing.T) {
 		t.Fatal("lost data")
 	}
 }
+
+func TestDelta(t *testing.T) {
+	s, err := openServer(t.TempDir(), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(method, path, data, tag string, code int) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+token)
+		if method == "GET" || tag == "*" {
+			req.Header.Set("If-None-Match", tag)
+		} else {
+			req.Header.Set("If-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatalf("%s %d", method, w.Code)
+		}
+		return w
+	}
+	const a = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"
+	const b = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"
+	note := func(key, body string) string {
+		return `{"id":"` + key + `","folder":"` + id + `","body":"` + body + `","updated":2,"created":1,"pinned":false,"attachments":[]}`
+	}
+	first := strings.Replace(db, `"notes":[]`, `"notes":[`+note(a, "unchanged")+","+note(b, "old")+"]", 1)
+	tag := invoke("PUT", "/v1/library", first, "*", 204).Header().Get("ETag")
+	patch := strings.Replace(db, `"notes":[]`, `"notes":[`+note(b, "new")+`],"noteOrder":["`+a+`","`+b+`"]`, 1)
+	next := invoke("PUT", "/v1/delta", patch, tag, 204).Header().Get("ETag")
+	invoke("PUT", "/v1/delta", patch, tag, 412)
+	got := invoke("GET", "/v1/delta", "", tag, 200).Body.String()
+	if strings.Contains(got, "unchanged") || !strings.Contains(got, "new") {
+		t.Fatal(got)
+	}
+	invoke("GET", "/v1/delta", "", next, 304)
+	invoke("PUT", "/v1/delta", db, next, 422)
+	full := invoke("GET", "/v1/library", "", "", 200).Body.String()
+	if !strings.Contains(full, "unchanged") || !strings.Contains(full, "new") {
+		t.Fatal(full)
+	}
+}

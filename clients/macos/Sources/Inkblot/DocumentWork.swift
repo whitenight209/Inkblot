@@ -64,11 +64,12 @@ struct SearchRequest: Equatable {
   let alphabetical: Bool
   let revision: UInt64
 
-  func matches(_ notes: [Note]) -> [UUID] {
+  func matches(_ notes: [Note], indexed: Set<UUID> = []) -> [UUID] {
     let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
     var hits = [Note]()
     for note in notes where (note.deleted != nil) == trash {
       if Task.isCancelled { return [] }
+      if indexed.contains(note.id) { hits.append(note); continue }
       let text = note.searchable
       if words.allSatisfy({ text.localizedStandardContains($0) }) { hits.append(note) }
     }

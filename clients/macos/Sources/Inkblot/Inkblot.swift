@@ -27,7 +27,7 @@ import Combine
     installMenus()
     Task {
       let root = Session.demo ?? URL.applicationSupportDirectory.appending(path: "InkblotNative")
-      let loaded = await Store.open(root.appending(path: "Library.json"))
+      let loaded = await Store.open(root.appending(path: Session.demo == nil ? "inkblot.db" : "Library.json"))
       Session.seed(loaded)
       Self.store = loaded
       guard loaded.loaded else {
@@ -71,14 +71,15 @@ enum Action: String {
   case smart = "새로운 스마트 폴더…"
   case duplicate = "메모 복제"
   case pin = "고정 전환"
-  case load = "Markdown 가져오기…"
+  case load = "Markdown 또는 HTML 가져오기…"
+  case html = "HTML 내보내기…"
   case portable = "호환 Markdown 내보내기…"
   case export = "Markdown 내보내기…"
   case attach = "첨부 파일 추가…"
   case search, mode
   case save = "저장"
   static let file: [Action] = [
-    .new, .folder, .smart, .duplicate, .pin, .attach, .load, .export, .portable, .save,
+    .new, .folder, .smart, .duplicate, .pin, .attach, .load, .export, .html, .portable, .save,
   ]
 }
 enum Mode: String, CaseIterable {
@@ -228,7 +229,13 @@ enum Mode: String, CaseIterable {
     }
     do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
     let notes = db.notes
-    guard let found = await DocumentWork.run({ request.matches(notes) }),
+    let file = store.url
+    let indexed = !store.dirty && file.lastPathComponent == "inkblot.db"
+      && FileManager.default.fileExists(atPath: file.path)
+    guard let found = await DocumentWork.run({
+      let ids = indexed ? (try? searchNotes(path: file.path, query: request.query)) ?? [] : []
+      return request.matches(notes, indexed: Set(ids.compactMap(UUID.init(uuidString:))))
+    }),
       !Task.isCancelled, request == searchRequest
     else { return }
     let changed = completedSearch?.query != request.query

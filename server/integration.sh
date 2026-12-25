@@ -8,4 +8,4 @@ export INKBLOT_TEST_TOKEN="$(openssl rand -hex 32)"
 INKBLOT_TOKEN="$INKBLOT_TEST_TOKEN" INKBLOT_LISTEN=127.0.0.1:18787 INKBLOT_DATA="$work/data" "$work/server" &
 pid=$!
 cd ../clients/macos
-swift test --filter "SyncTests|PublicationTests"
+swift test --filter "CoreTests|SyncTests|PublicationTests"

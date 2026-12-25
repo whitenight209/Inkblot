@@ -57,6 +57,7 @@ fun Workspace(book: Notebook) {
                 Column(if (wide) Modifier.fillMaxHeight().width(220.dp) else Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         ActionIcon(Icons.Outlined.Settings, "동기화 설정") { if (book.selected != null) book.closeNote(); settings = true }
+                        if (book.selected == null) ImportDocument(book)
                         Spacer(Modifier.weight(1f))
                         if (book.enabled && !book.busy && current == null)
                             ActionIcon(Icons.Outlined.Refresh, "지금 동기화") { book.sync() }
@@ -91,11 +92,15 @@ fun Workspace(book: Notebook) {
                         else -> book.db.folders.find { it.id == book.scope }?.text("name") ?: "메모"
                     })
                     Search(book)
-                    val rows = remember(book.db, book.scope, book.query) {
+                    val indexed by produceState(emptySet<String>(), book.query, book.db) {
+                        value = emptySet()
+                        value = book.search(book.query)
+                    }
+                    val rows = remember(book.db, book.scope, book.query, indexed) {
                         book.db.notes.filter {
                             it.deleted == (book.scope == "trash") &&
                                 (book.scope in listOf("", "trash") || it.text("folder") == book.scope) &&
-                                it.text("body").contains(book.query.trim(), true)
+                                (it.id in indexed || it.text("body").contains(book.query.trim(), true))
                         }.sortedByDescending { stamp(it) }
                     }
                     val today = LocalDate.now()

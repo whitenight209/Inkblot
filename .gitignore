@@ -50,3 +50,5 @@ Sync.json
 SyncState.json
 !clients/macos/Artwork/Inkblot.png
 !clients/android/app/src/main/res/drawable-nodpi/inkblot.png
+/core/target/
+/clients/macos/Sources/Inkblot/InkcoreGenerated.swift

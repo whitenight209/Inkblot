@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ ${INKBLOT_CORE_READY:-0} != 1 ]]; then ../../core/build.sh; fi
 swift build -c release
 app="${OUTPUT_DIR:-dist}/Inkblot.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -15,8 +16,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Inkblot</string>
 <key>CFBundleIconFile</key><string>Inkblot.icns</string>
 <key>CFBundleIdentifier</key><string>local.inkblot.native</string>
-<key>CFBundleVersion</key><string>13</string>
-<key>CFBundleShortVersionString</key><string>0.0.13</string>
+<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>0.0.14</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>

@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class Notebook(app: Application) : AndroidViewModel(app) {
+    private val database = File(app.noBackupFilesDir, "inkblot.db")
     private val file = AtomicFile(File(app.noBackupFilesDir, "notebook.json"))
     private val settings = app.getSharedPreferences("sync", 0)
     private val writes = Mutex()
@@ -40,7 +41,12 @@ class Notebook(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val state = withContext(Dispatchers.IO) {
-                    try {
+                    if (database.exists()) {
+                        val sync = uniffi.inkcore.loadSync(database.path)
+                        val state = sync?.let { JsonParser.parseString(it).asJsonObject } ?: JsonObject()
+                        state.add("local", JsonParser.parseString(uniffi.inkcore.loadLibrary(database.path)))
+                        state
+                    } else try {
                         file.openRead().bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
                     } catch (e: java.io.FileNotFoundException) {
                         if (file.baseFile.exists()) throw e
@@ -54,6 +60,7 @@ class Notebook(app: Application) : AndroidViewModel(app) {
                         require(state.text("endpoint") == endpoint)
                     }
                 }
+                if (state != null && !database.exists()) persist()
                 ready = true
             } catch (_: Exception) {
                 failure = "보관함을 열 수 없어 원본을 보존했습니다."
@@ -63,8 +70,8 @@ class Notebook(app: Application) : AndroidViewModel(app) {
 
     // Revisions are immutable after publication. A save never races a later edit.
     private suspend fun persist() = writes.withLock {
+        val local = db
         val state = JsonObject().apply {
-            add("local", db)
             base?.let {
                 add("remote", it.library)
                 addProperty("tag", it.tag)
@@ -72,15 +79,16 @@ class Notebook(app: Application) : AndroidViewModel(app) {
             }
         }
         withContext(Dispatchers.IO + NonCancellable) {
-            val out = file.startWrite()
-            try {
-                val writer = out.bufferedWriter()
-                com.google.gson.Gson().toJson(state, writer)
-                writer.flush()
-                file.finishWrite(out)
-            } catch (e: Exception) {
-                file.failWrite(out)
-                throw e
+            val json = local.toString()
+            if (database.exists()) {
+                uniffi.inkcore.saveLibrary(database.path, json, state.toString())
+            } else {
+                val temp = File.createTempFile("migration", ".db", database.parentFile)
+                try {
+                    uniffi.inkcore.saveLibrary(temp.path, json, state.toString())
+                    check(JsonParser.parseString(uniffi.inkcore.loadLibrary(temp.path)) == local)
+                    check(temp.renameTo(database))
+                } finally { temp.delete() }
             }
         }
         problem = ""
@@ -117,20 +125,39 @@ class Notebook(app: Application) : AndroidViewModel(app) {
         query = ""
     }
 
-    fun create() {
-        val item = note(scope.takeIf { id -> db.folders.any { it.id == id } } ?: db.folders.first().id)
+    suspend fun search(text: String): Set<String> = withContext(Dispatchers.IO) {
+        if (text.isBlank() || !database.exists()) emptySet()
+        else runCatching { uniffi.inkcore.searchNotes(database.path, text).toSet() }.getOrDefault(emptySet())
+    }
+
+    fun create(body: String = "") {
+        val item = note(scope.takeIf { id -> db.folders.any { it.id == id } } ?: db.folders.first().id, body)
         replace(db.deepCopy().apply { getAsJsonArray("notes").add(item) })
         selected = item.id
         query = ""
     }
 
-    fun change(id: String, edit: JsonObject.() -> Unit) {
+    fun command(id: String, command: uniffi.inkcore.NoteCommand, folder: String? = null) {
+        val current = db.notes.find { it.id == id } ?: return
+        val next = try {
+            JsonParser.parseString(uniffi.inkcore.changeNote(current.toString(), command, folder)).asJsonObject
+        } catch (_: uniffi.inkcore.Failure) {
+            status = "메모 상태를 확인하세요."
+            return
+        }
+        change(id, false) {
+            keySet().toList().forEach { remove(it) }
+            next.entrySet().forEach { add(it.key, it.value) }
+        }
+    }
+
+    fun change(id: String, content: Boolean = true, edit: JsonObject.() -> Unit) {
         val items = JsonArray()
         for (entry in db.getAsJsonArray("notes")) {
             if (entry.asJsonObject.id != id) items.add(entry)
             else items.add(entry.asJsonObject.deepCopy().apply {
                 edit()
-                addProperty("updated", now())
+                if (content) addProperty("updated", now())
             })
         }
         val next = JsonObject()

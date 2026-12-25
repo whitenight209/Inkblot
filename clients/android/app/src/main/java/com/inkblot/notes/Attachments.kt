@@ -49,7 +49,7 @@ fun Attachments(book: Notebook, item: JsonObject, editable: Boolean) {
             try {
                 val client = Sync(book.endpoint, book.token)
                 withContext(Dispatchers.IO) {
-                    requireNotNull(resolver.openOutputStream(uri)).use { client.download(media, it) }
+                    requireNotNull(resolver.openOutputStream(uri)).use { client.download(media, context.cacheDir, it) }
                 }
             } catch (_: Exception) {
                 Toast.makeText(context, "서버에서 파일을 받지 못했습니다.", Toast.LENGTH_LONG).show()

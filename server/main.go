@@ -26,6 +26,7 @@ type server struct {
 	dir, token string
 	mu         sync.RWMutex
 	tag        string
+	history    map[string]manifest
 }
 
 func etag(data []byte) string { return fmt.Sprintf(`"%x"`, sha256.Sum256(data)) }
@@ -129,7 +130,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	library := r.URL.Path == "/v1/library"
+	delta := r.URL.Path == "/v1/delta"
+	library := r.URL.Path == "/v1/library" || delta
+	if library {
+		w.Header().Set("X-Inkblot-Delta", "1")
+	}
 	name := "Library.json"
 	limit := int64(128 << 20)
 	if !library {
@@ -143,6 +148,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := filepath.Join(s.dir, name)
 	switch r.Method {
 	case "GET", "HEAD":
+		if library && (delta || r.Header.Get("X-Inkblot-Delta") == "1") && r.Method == "GET" && s.deltaGET(w, r, path) {
+			return
+		}
 		s.mu.RLock()
 		if library && s.tag != "" {
 			w.Header().Set("ETag", s.tag)
@@ -206,6 +214,44 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(500)
 				return
 			}
+			if delta {
+				if match == "" || create {
+					w.WriteHeader(428)
+					return
+				}
+				s.mu.RLock()
+				if match != s.tag {
+					s.mu.RUnlock()
+					w.WriteHeader(412)
+					return
+				}
+				previous, readErr := os.ReadFile(path)
+				s.mu.RUnlock()
+				if readErr != nil {
+					w.WriteHeader(500)
+					return
+				}
+				data, err = expand(previous, data)
+				if err != nil {
+					w.WriteHeader(422)
+					return
+				}
+				if int64(len(data)) > limit {
+					w.WriteHeader(413)
+					return
+				}
+				tmp, err := os.OpenFile(f.Name(), os.O_WRONLY|os.O_TRUNC, 0600)
+				if err != nil {
+					w.WriteHeader(500)
+					return
+				}
+				_, err = tmp.Write(data)
+				syncErr := tmp.Sync()
+				if tmp.Close() != nil || err != nil || syncErr != nil {
+					w.WriteHeader(500)
+					return
+				}
+			}
 			if !valid(data) {
 				w.WriteHeader(422)
 				return
@@ -219,6 +265,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(412)
 				return
 			}
+			s.rememberPrevious(path)
 			if os.Rename(f.Name(), path) != nil {
 				w.WriteHeader(500)
 				return

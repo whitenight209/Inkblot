@@ -210,7 +210,7 @@ import AppKit
       menu.addItem(NoteMenuItem(title, action))
     }
     if n.deleted == nil {
-      item(n.pinned ? "고정 해제" : "메모 고정") { w.organize(n.id) { $0.pinned.toggle() } }
+      item(n.pinned ? "고정 해제" : "메모 고정") { w.organize(n.id, .pin) }
       let move = NSMenuItem(title: "다음으로 이동", action: nil, keyEquivalent: "")
       let folders = NSMenu()
       folders.autoenablesItems = false

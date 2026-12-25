@@ -1,5 +1,6 @@
 package com.inkblot.notes
 
+import uniffi.inkcore.NoteCommand
 import android.os.Bundle
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -193,6 +194,9 @@ fun Editor(book: Notebook, item: JsonObject) {
     var move by remember { mutableStateOf(false) }
     val pinned = item.get("pinned").asBoolean
     val body = item.text("body")
+    val exportMd = exportDocument(body, false)
+    val exportHtml = exportDocument(body, true)
+    var grid by remember(item.id) { mutableStateOf<GridEdit?>(null) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton({ book.closeNote() }) {
             Icon(Icons.Outlined.ChevronLeft, null)
@@ -208,7 +212,7 @@ fun Editor(book: Notebook, item: JsonObject) {
             }
         }
         if (item.deleted) TextButton({
-            book.change(item.id) { remove("deleted") }
+            book.command(item.id, NoteCommand.RESTORE)
             book.closeNote()
         }) { Text("복구") }
         else Box {
@@ -220,17 +224,19 @@ fun Editor(book: Notebook, item: JsonObject) {
                     menu = false
                 })
                 DropdownMenuItem({ Text(if (pinned) "고정 해제" else "고정") }, {
-                    book.change(item.id) { addProperty("pinned", !pinned) }
+                    book.command(item.id, NoteCommand.PIN)
                     menu = false
                 })
                 DropdownMenuItem({ Text(if (item.published) "편집으로 전환" else "게시") }, {
-                    book.change(item.id) { addProperty("publication", if (item.published) "draft" else "published") }
+                    book.command(item.id, if (item.published) NoteCommand.DRAFT else NoteCommand.PUBLISH)
                     preview = !item.published
                     menu = false
                 })
+                DropdownMenuItem({ Text("Markdown 내보내기") }, { menu = false; exportMd() })
+                DropdownMenuItem({ Text("HTML 내보내기") }, { menu = false; exportHtml() })
                 DropdownMenuItem({ Text("폴더 이동") }, { menu = false; move = true })
                 DropdownMenuItem({ Text("휴지통으로 이동", color = MaterialTheme.colorScheme.error) }, {
-                    book.change(item.id) { addProperty("deleted", now()) }
+                    book.command(item.id, NoteCommand.TRASH)
                     book.closeNote()
                 })
             }
@@ -239,7 +245,7 @@ fun Editor(book: Notebook, item: JsonObject) {
     if (move) AlertDialog(onDismissRequest = { move = false }, title = { Text("폴더 이동") },
         text = { LazyColumn { items(book.db.folders) { f ->
             TextButton({
-                book.change(item.id) { addProperty("folder", f.id) }
+                book.command(item.id, NoteCommand.MOVE, f.id)
                 move = false
             }) { Text(f.text("name")) }
         } } }, confirmButton = { TextButton({ move = false }) { Text("닫기") } })
@@ -257,6 +263,7 @@ fun Editor(book: Notebook, item: JsonObject) {
         val updated = if (next.text == "# " && !source) "" else next.text
         if (updated != item.text("body")) book.change(item.id) { addProperty("body", updated) }
     }
+    grid?.let { GridDialog(value, it, { grid = null }, ::update) }
     Column(Modifier.fillMaxSize()) {
         if (preview) {
             val context = LocalContext.current
@@ -293,6 +300,22 @@ fun Editor(book: Notebook, item: JsonObject) {
                 })
             LaunchedEffect(Unit) { if (body.isEmpty()) focus.requestFocus() }
         }
+        if (!preview && !source && value.selection.collapsed &&
+            value.text.take(value.selection.start).substringAfterLast('\n') in setOf("/", "# /")) {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for ((label, prefix) in listOf("제목" to "# ", "체크" to "- [ ] ", "목록" to "- ",
+                    "번호" to "1. ", "인용" to "> ", "표" to "|", "코드" to "```\n\n```")) {
+                    TextButton({
+                        val pos = value.selection.start
+                        val start = value.text.lastIndexOf('\n', pos - 1) + 1
+                        val plain = TextFieldValue(value.text.removeRange(start, pos), TextRange(start))
+                        if (prefix == "|") { update(plain.table()); grid = value.grid() }
+                        else update(TextFieldValue(plain.text.replaceRange(start, start, prefix),
+                            TextRange(start + if (label == "코드") 4 else prefix.length)))
+                    }) { Text(label) }
+                }
+            }
+        }
         if (formats && !preview) {
             HorizontalDivider(thickness = 0.5.dp)
             Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -311,7 +334,11 @@ fun Editor(book: Notebook, item: JsonObject) {
             if (!preview) {
                 TextButton({ formats = !formats }) { Text("Aa", fontSize = 21.sp, fontWeight = FontWeight.SemiBold) }
                 ActionIcon(Icons.Outlined.Checklist, "체크리스트 전환") { update(value.block("- [ ] ")) }
-                ActionIcon(Icons.Outlined.GridOn, "표 삽입") { update(value.table()) }
+                ActionIcon(Icons.Outlined.GridOn, "표 삽입 또는 편집") {
+                    val current = value.grid()
+                    if (current != null) grid = current
+                    else { update(value.table()); grid = value.grid() }
+                }
                 ActionIcon(Icons.Outlined.Code, if (source) "리치 편집" else "Markdown 원문") { source = !source }
                 ActionIcon(Icons.Outlined.KeyboardHide, "키보드 닫기") { manager.clearFocus(); formats = false }
             }

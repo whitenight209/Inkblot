@@ -123,8 +123,7 @@ enum UpdateFeed {
       let zip = dir.appendingPathComponent("update.zip")
       try bytes.write(to: zip)
       _ = try run("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path])
-      let renamed = dir.appendingPathComponent("Thoth.app")
-      let next = fm.fileExists(atPath: renamed.path) ? renamed : dir.appendingPathComponent("Inkblot.app")
+      let next = dir.appendingPathComponent("Inkblot.app")
       let plist = try Data(contentsOf: next.appendingPathComponent("Contents/Info.plist"))
       let fields =
         try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]

@@ -1,75 +1,8 @@
 import AppKit
 
 extension Library {
-  // The first folder is local to each new installation. Adopt the server's ID.
   func merging(_ local: Library, since base: Library?) throws -> Library {
-    if base == self && local.folders.first?.id == folders.first?.id { return try local.checked() }
-    var local = local
-    let home = folders[0].id
-    let old = local.folders[0].id
-    if old != home {
-      guard base == nil, !local.folders.contains(where: { $0.id == home }) else {
-        throw CocoaError(.fileReadCorruptFile)
-      }
-      local.folders[0] = folders[0]
-      for i in local.notes.indices where local.notes[i].folder == old {
-        local.notes[i].folder = home
-      }
-      for i in local.folders.indices where local.folders[i].parent == old {
-        local.folders[i].parent = home
-      }
-    }
-
-    func combine<T: Identifiable & Equatable>(
-      _ remote: [T], _ mine: [T], _ previous: [T], conflict: (T) -> T?
-    ) -> [T] where T.ID == UUID {
-      let before = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
-      let here = Dictionary(uniqueKeysWithValues: mine.map { ($0.id, $0) })
-      let there = Set(remote.map(\.id))
-      var result = [T]()
-      for item in remote {
-        let prior = before[item.id]
-        let edit = here[item.id]
-        if item == prior {
-          if let edit { result.append(edit) }
-        } else {
-          result.append(item)
-          if let edit, edit != prior, edit != item, let copy = conflict(edit) {
-            result.append(copy)
-          }
-        }
-      }
-      // A permanent deletion wins over an unchanged record. Keep concurrent edits.
-      return result + mine.filter { !there.contains($0.id) && $0 != before[$0.id] }
-    }
-
-    var merged = self
-    merged.folders = combine(folders, local.folders, base?.folders ?? []) { _ in nil }
-    merged.smart = combine(smart, local.smart, base?.smart ?? []) {
-      var copy = $0
-      copy.id = UUID()
-      copy.name += " (충돌 사본)"
-      return copy
-    }
-    merged.notes = combine(notes, local.notes, base?.notes ?? []) {
-      var copy = $0
-      copy.id = UUID()
-      copy.body = "충돌 사본\n" + copy.body
-      return copy
-    }
-    let ids = Set(merged.folders.map(\.id))
-    for i in merged.notes.indices where !ids.contains(merged.notes[i].folder) {
-      merged.notes[i].folder = home
-    }
-    for i in merged.folders.indices {
-      let f = merged.folders[i]
-      if let p = f.parent,
-        !ids.contains(p) || merged.ancestors(p).contains(where: { $0.id == f.id })
-      {
-        merged.folders[i].parent = nil
-      }
-    }
-    return try merged.checked()
+    try Library.fromCore(mergeLibrary(local: local.coreJSON(), remote: coreJSON(), base: base?.coreJSON()))
   }
 
   var mediaPaths: Set<String> {
@@ -88,12 +21,14 @@ extension Library {
   }
 }
 
-private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-    completionHandler: @escaping (URLRequest?) -> Void
-  ) { completionHandler(nil) }
+// UniFFI calls are blocking. Keep DNS, TLS, file I/O and JSON conversion off the main actor.
+private func transport<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+  do { return try await Task.detached(priority: .utility, operation: work).value }
+  catch Failure.Http(let status) {
+    throw SyncClient.Failure(status == 401 ? "인증 실패 · 토큰을 확인하세요." : "HTTP \(status)")
+  } catch Failure.Network {
+    throw SyncClient.Failure("서버 연결 실패 · 주소와 네트워크를 확인하세요.")
+  } catch { throw SyncClient.Failure("동기화 데이터 또는 파일 오류") }
 }
 
 struct SyncClient {
@@ -110,22 +45,23 @@ struct SyncClient {
   let endpoint: URL
   let token: String
   private var stateFile: URL { root.appending(path: "SyncState.json") }
-  private static let session = URLSession(
-    configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
 
   init(root: URL, endpoint: URL, token: String) throws {
-    guard let host = endpoint.host, endpoint.user == nil, endpoint.password == nil,
-      endpoint.query == nil, endpoint.fragment == nil,
-      endpoint.scheme == "https"
-        || (endpoint.scheme == "http" && ["127.0.0.1", "localhost"].contains(host)),
-      token.utf8.count >= 32, token.utf8.allSatisfy({ (33...126).contains($0) })
+    guard validServer(endpoint: endpoint.absoluteString, token: token)
     else { throw Failure("서버 주소 또는 토큰 오류") }
     self.root = root
     self.endpoint = endpoint
     self.token = token
   }
 
+  private var database: String { root.appending(path: "inkblot.db").path }
   func load() throws -> State? {
+    if FileManager.default.fileExists(atPath: database), let json = try loadSync(path: database) {
+      let state = try JSONDecoder().decode(State.self, from: Data(json.utf8))
+      guard state.endpoint == endpoint else { throw Failure("기존 보관함의 서버 주소를 확인하세요.") }
+      _ = try state.library.checked()
+      return state
+    }
     guard FileManager.default.fileExists(atPath: stateFile.path) else { return nil }
     let state = try JSONDecoder().decode(State.self, from: Data(contentsOf: stateFile))
     guard state.endpoint == endpoint,
@@ -136,50 +72,24 @@ struct SyncClient {
   }
 
   func remember(_ state: State) throws {
-    try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
-  }
-
-  private func request(_ path: String, _ method: String = "GET") -> URLRequest {
-    var req = URLRequest(url: endpoint.appending(path: "v1/" + path))
-    req.httpMethod = method
-    req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-    return req
-  }
-
-  private func check(_ response: URLResponse, _ allowed: [Int]) throws -> HTTPURLResponse {
-    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-    guard allowed.contains(http.statusCode) else { throw Failure("HTTP \(http.statusCode)") }
-    return http
+    let data = try JSONEncoder().encode(state)
+    if FileManager.default.fileExists(atPath: database) {
+      try saveSync(path: database, state: String(decoding: data, as: UTF8.self))
+    } else { try data.write(to: stateFile, options: .atomic) }
   }
 
   func testConnection() async throws {
-    var req = request("library", "HEAD")
-    req.timeoutInterval = 10
-    let (_, response) = try await Self.session.data(for: req)
-    let http = try check(response, [200, 401, 404])
-    if http.statusCode == 401 { throw Failure("인증 실패 · 토큰을 확인하세요.") }
-    if http.statusCode == 200 && http.value(forHTTPHeaderField: "ETag") != nil { return }
-    if http.statusCode == 404 {
-      // An empty server still requires authorization, unlike a missing route.
-      req.setValue(nil, forHTTPHeaderField: "Authorization")
-      let (_, probe) = try await Self.session.data(for: req)
-      if (probe as? HTTPURLResponse)?.statusCode == 401 { return }
-    }
-    throw Failure("서버 주소를 확인하세요.")
+    try await transport { try probeServer(endpoint: self.endpoint.absoluteString, token: self.token) }
   }
 
   func pull(_ state: State?) async throws -> State? {
-    var req = request("library")
-    req.setValue(state?.tag, forHTTPHeaderField: "If-None-Match")
-    let (data, response) = try await Self.session.data(for: req)
-    let http = try check(response, state == nil ? [200, 404] : [200, 304])
-    if http.statusCode == 304 { return state }
-    if http.statusCode == 404 { return nil }
-    guard let tag = http.value(forHTTPHeaderField: "ETag") else {
-      throw URLError(.badServerResponse)
+    try await transport {
+      let result = try pullNotes(endpoint: self.endpoint.absoluteString, token: self.token,
+        prior: state?.tag, base: state?.library.coreJSON())
+      if result.status == 304 { return state }
+      if result.status == 404 { return nil }
+      return State(endpoint: self.endpoint, tag: result.etag, library: try Library.fromCore(result.data))
     }
-    let db = try JSONDecoder().decode(Library.self, from: data).checked()
-    return State(endpoint: endpoint, tag: tag, library: db)
   }
 
   func transfer(_ db: Library, remote: Library?) async throws {
@@ -193,34 +103,28 @@ struct SyncClient {
         dir.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path
           == root.resolvingSymlinksInPath().standardizedFileURL.path
       else { throw Failure("미디어 경로 오류") }
-      if !fm.fileExists(atPath: file.path) {
-        let (temp, response) = try await Self.session.download(for: request(path))
-        _ = try check(response, [200])
-        try fm.moveItem(at: temp, to: file)
-      } else if !existing.contains(path) {
+      let upload = fm.fileExists(atPath: file.path)
+      if upload {
+        if existing.contains(path) { continue }
         let attrs = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard attrs.isRegularFile == true, attrs.isSymbolicLink != true else {
           throw Failure("미디어 파일 오류")
         }
-        let (_, head) = try await Self.session.data(for: request(path, "HEAD"))
-        if try check(head, [200, 404]).statusCode == 404 {
-          var req = request(path, "PUT")
-          req.setValue("*", forHTTPHeaderField: "If-None-Match")
-          let (_, response) = try await Self.session.upload(for: req, fromFile: file)
-          _ = try check(response, [204, 412])
-        }
       }
+      let local = upload ? file : dir.appending(path: ".download-" + UUID().uuidString)
+      defer { if !upload { try? fm.removeItem(at: local) } }
+      try await transport {
+        try transferMedia(endpoint: self.endpoint.absoluteString, token: self.token, resource: path,
+          path: local.path, upload: upload)
+      }
+      if !upload { try fm.moveItem(at: local, to: file) }
     }
   }
 
   func push(_ db: Library, over remote: State?) async throws -> State {
-    var req = request("library", "PUT")
-    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.setValue(
-      remote?.tag ?? "*", forHTTPHeaderField: remote == nil ? "If-None-Match" : "If-Match")
-    let (_, response) = try await Self.session.upload(for: req, from: JSONEncoder().encode(db))
-    guard let tag = try check(response, [204]).value(forHTTPHeaderField: "ETag") else {
-      throw URLError(.badServerResponse)
+    let tag = try await transport {
+      try pushNotes(endpoint: self.endpoint.absoluteString, token: self.token,
+        library: db.coreJSON(), prior: remote?.tag, base: remote?.library.coreJSON())
     }
     return State(endpoint: endpoint, tag: tag, library: db)
   }

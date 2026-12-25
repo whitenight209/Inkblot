@@ -2,13 +2,17 @@
 
 # Inkblot
 
-Thoth에서 Inkblot으로 이름과 아이콘을 되돌렸습니다. 기존 앱 식별자와 보관함 경로, 동기화 서버는 유지합니다.
+기존 앱 식별자와 보관함 경로, 동기화 서버는 유지합니다.
 
 Markdown을 입력하면서 같은 화면에서 서식을 확인하는 로컬 메모 앱입니다. 메모를 게시하면 이 Mac에서 읽기 전용 미리보기로 열립니다. 웹에 공개되지 않습니다. 기본값은 로컬 저장이며 [개인 동기화 서버](server/README.md)를 설정하면 여러 Mac에서 같은 보관함을 사용할 수 있습니다.
 
+## 공통 Core
+
+macOS와 Android가 [Rust Core](core/README.md)를 앱 안에서 호출합니다. 각 기기에 독립된 SQLite DB를 두고 ProseMirror 호환 JSON으로 문서를 저장합니다. 첫 이전 시 원래 JSON 파일을 남겨 두고 새 DB에서 보관함이 동일하게 복원되는지 확인합니다. 이전 파일은 이후 수정 사항을 포함하지 않습니다.
+
 ## Inkblot 설치와 자동 업데이트
 
-[정식 릴리스](https://github.com/whitenight209/Inkblot/releases)에서 설치할 플랫폼을 선택하세요. 기존 Thoth 사용자는 보관함을 유지한 채 업데이트할 수 있습니다. macOS는 정상 종료 시 설치하고 Android는 OS 정책에 따라 설치 확인이 필요합니다.
+[정식 릴리스](https://github.com/whitenight209/Inkblot/releases)에서 설치할 플랫폼을 선택하세요. 기존 사용자는 보관함을 유지한 채 업데이트할 수 있습니다. macOS는 정상 종료 시 설치하고 Android는 OS 정책에 따라 설치 확인이 필요합니다.
 
 ## Android 클라이언트
 
@@ -18,7 +22,7 @@ Android 8.0 이상에서 Markdown 메모를 작성하고 macOS와 같은 개인 
 
 [사용법과 기능](clients/macos/README.md) · [Known Issues](KNOWN_ISSUES.md) · [0.0.9 릴리스 노트](clients/macos/RELEASE-0.0.9.md) · [검증 기록](clients/macos/ACCEPTANCE.md)
 
-macOS 14 이상과 Swift 5.9 이상을 지원하는 Xcode 도구가 필요합니다. Swift 패키지에 외부 의존성은 없습니다. Apple Silicon에서 빌드와 실행을 확인했습니다.
+macOS 14 이상과 Swift 5.9 이상을 지원하는 Xcode 도구가 필요합니다. 먼저 [공통 Core 빌드 환경](core/README.md)을 준비하세요. Apple Silicon에서 빌드와 실행을 확인했습니다.
 
 저장소 루트에서 다음 명령을 실행합니다.
 
@@ -43,7 +47,7 @@ swift Tools/CheckIcon.swift dist/Inkblot.app .build/Small-Icons.png
 
 ## 클라이언트 릴리즈
 
-모든 정식 릴리즈에 macOS ZIP과 업데이트 서명, Android APK, 기존 Thoth 사용자를 위한 동일한 파일 3개와 SHA256SUMS를 함께 첨부합니다. 두 플랫폼의 자동 업데이트를 위해 `v<macOS 버전>`과 `android-v<Android 버전>` 태그를 유지합니다. GitHub Latest는 macOS 태그로 지정합니다.
+모든 정식 릴리즈에 macOS ZIP과 업데이트 서명, Android APK, 기존 사용자를 위한 동일한 파일 3개와 SHA256SUMS를 함께 첨부합니다. 두 플랫폼의 자동 업데이트를 위해 `v<macOS 버전>`과 `android-v<Android 버전>` 태그를 유지합니다. GitHub Latest는 macOS 태그로 지정합니다.
 
 1. 두 앱의 버전과 빌드 번호를 올립니다. 변경 사항을 커밋하고 원격 저장소에 반영합니다.
 2. 서명 키가 준비된 Mac에서 `./release-clients.sh`를 실행하면 빌드와 검증 결과가 `release/`에 생성됩니다. 로컬 실행은 GitHub에 파일을 보내지 않습니다.

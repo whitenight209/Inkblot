@@ -11,13 +11,18 @@ android {
         applicationId 'com.inkblot.notes'
         minSdk 26
         targetSdk 36
-        versionCode 6
-        versionName '0.2.4'
+        versionCode 7
+        versionName '0.2.5'
+    }
+    sourceSets.main.java.srcDir('../../../core/target/generated/uniffi')
+    sourceSets.main.jniLibs.srcDir('../../../core/target/android')
+    testOptions.unitTests.all {
+        systemProperty 'jna.library.path', file('../../../core/target/release').absolutePath
     }
     buildTypes {
         release {
             minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     buildFeatures { compose true }
@@ -29,6 +34,8 @@ android {
 }
 
 dependencies {
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    testImplementation 'net.java.dev.jna:jna:5.18.1'
     implementation 'androidx.activity:activity-compose:1.9.3'
     implementation 'androidx.compose.material3:material3:1.3.1'
     implementation 'androidx.compose.material:material-icons-extended:1.7.5'
@@ -40,3 +47,11 @@ dependencies {
     implementation 'io.noties.markwon:ext-tasklist:4.6.2'
     testImplementation 'junit:junit:4.13.2'
 }
+
+tasks.register('inkcore', Exec) {
+    workingDir '../../../core'
+    commandLine 'bash', '-c', project.hasProperty('bindingsReady') ? './build.sh android' : './build.sh && ./build.sh android'
+    inputs.files(fileTree('../../../core/src'), '../../../core/Cargo.toml', '../../../core/Cargo.lock', '../../../core/build.sh')
+    outputs.dirs('../../../core/target/android','../../../core/target/generated')
+}
+preBuild.dependsOn inkcore

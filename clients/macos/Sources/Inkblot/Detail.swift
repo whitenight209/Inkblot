@@ -17,8 +17,10 @@ extension Workspace {
       note.updated = Date()
     }
   }
-  func organize(_ id: UUID, _ change: (inout Note) -> Void) {
-    if let i = store.db.notes.firstIndex(where: { $0.id == id }) { change(&store.db.notes[i]) }
+  func organize(_ id: UUID, _ command: NoteCommand, folder: UUID? = nil) {
+    guard let i = store.db.notes.firstIndex(where: { $0.id == id }) else { return }
+    do { store.db.notes[i] = try store.db.notes[i].applying(command, folder: folder) }
+    catch { message = "메모 변경 실패" }
   }
   func insertEmbed(_ kind: InsertKind) {
     guard editable else { return }
@@ -40,7 +42,12 @@ extension Workspace {
     }
   }
   func create(body: String = "", attachments: [Attachment] = [], folder: UUID? = nil) {
-    var n = Note(folder: folder ?? destination, body: body, attachments: attachments)
+    let raw = createNote(folder: (folder ?? destination).uuidString, body: body)
+    guard var n = try? JSONDecoder().decode(Note.self, from: Data(raw.utf8)) else {
+      message = "메모 생성 실패"
+      return
+    }
+    n.attachments = attachments
     if case .tag(let tag) = scope, body.isEmpty { n.body = "\n\n#" + tag }
     if case .smart = scope { scope = .all }
     if case .tag = scope, !body.isEmpty { scope = .all }
@@ -57,22 +64,19 @@ extension Workspace {
     create(body: n.body, attachments: n.attachments, folder: n.folder)
   }
   func move(_ id: UUID, to folder: UUID) {
-    organize(id) {
-      $0.folder = folder
-      $0.deleted = nil
-    }
+    organize(id, .move, folder: folder)
     if selection == id && !results.contains(where: { $0.id == id }) { selectFirst() }
   }
   func delete(_ n: Note) {
     if n.deleted == nil {
-      organize(n.id) { $0.deleted = Date() }
+      organize(n.id, .trash)
     } else if confirm("이 메모를 영구 삭제하겠습니까?", "삭제한 메모는 복구할 수 없습니다.") {
       store.db.notes.removeAll { $0.id == n.id }
     }
     if n.id == selection { selectFirst() }
   }
   func restore(_ n: Note) {
-    organize(n.id) { $0.deleted = nil }
+    organize(n.id, .restore)
     scope = .folder(n.folder)
     selection = n.id
   }
@@ -153,7 +157,11 @@ extension Workspace {
     } else if let folder, let i = db.folders.firstIndex(of: folder) {
       store.db.folders[i].name = title
     } else {
-      let f = Folder(name: title, parent: parent)
+      let raw = createFolder(name: title, parent: parent?.uuidString)
+      guard let f = try? JSONDecoder().decode(Folder.self, from: Data(raw.utf8)) else {
+        message = "폴더 생성 실패"
+        return
+      }
       if let parent { collapsed.remove(parent) }
       store.db.folders.append(f)
       scope = .folder(f.id)
@@ -168,13 +176,19 @@ extension Workspace {
     case .smart: folderDialog(smart: true)
     case .duplicate: if let current, current.deleted == nil { duplicate(current) }
     case .pin:
-      if let current, current.deleted == nil { organize(current.id) { $0.pinned.toggle() } }
+      if let current, current.deleted == nil { organize(current.id, .pin) }
     case .save: store.save()
     case .search: shell.focusSearch()
     case .mode:
       guard editable else { return }
       mode = mode == .rich ? .source : mode == .source ? .split : mode == .split ? .preview : .rich
     case .portable: exporting = current
+    case .html:
+      if let current {
+        let name = String(current.title.prefix(60)).replacingOccurrences(of: "/", with: "-")
+        let html = "<!doctype html><meta charset=utf-8>" + markdownHtml(source: current.body)
+        write(Data(html.utf8), name: name + ".html")
+      }
     case .export: if let current { export(current) }
     case .load, .attach:
       let attach = action == .attach
@@ -185,7 +199,7 @@ extension Workspace {
         attach
         ? [.data]
         : [
-          UTType(filenameExtension: "md") ?? .text, .plainText,
+          UTType(filenameExtension: "md") ?? .text, .plainText, .html,
           UTType(filenameExtension: "markdown") ?? .text,
         ]
       guard panel.runModal() == .OK else { return }
@@ -204,9 +218,10 @@ extension Workspace {
               $0.updated = Date()
             }
           } else {
-            create(
-              body: try String(contentsOf: url, encoding: .utf8).replacingOccurrences(
-                of: "\r\n", with: "\n"))
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let html = ["html", "htm"].contains(url.pathExtension.lowercased())
+            let source = html ? try htmlMarkdown(source: text) : text
+            create(body: source.replacingOccurrences(of: "\r\n", with: "\n"))
           }
         } catch { message = error.localizedDescription }
       }

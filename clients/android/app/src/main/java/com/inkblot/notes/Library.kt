@@ -1,5 +1,6 @@
 package com.inkblot.notes
 
+import com.google.gson.JsonParser
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import java.util.UUID
@@ -14,10 +15,7 @@ val JsonObject.folders get() = getAsJsonArray("folders").map { it.asJsonObject }
 val JsonObject.deleted get() = text("deleted").isNotEmpty()
 val JsonObject.published get() = text("publication") == "published"
 
-fun folder(name: String) = JsonObject().apply {
-    addProperty("id", uuid())
-    addProperty("name", name)
-}
+fun folder(name: String) = JsonParser.parseString(uniffi.inkcore.createFolder(name, null)).asJsonObject
 
 fun library() = JsonObject().apply {
     addProperty("version", 1)
@@ -26,16 +24,8 @@ fun library() = JsonObject().apply {
     add("smart", JsonArray())
 }
 
-fun note(parent: String) = JsonObject().apply {
-    addProperty("id", uuid())
-    addProperty("folder", parent)
-    addProperty("body", "")
-    addProperty("created", now())
-    addProperty("updated", now())
-    addProperty("pinned", false)
-    addProperty("publication", "draft")
-    add("attachments", JsonArray())
-}
+fun note(parent: String, body: String = "") =
+    JsonParser.parseString(uniffi.inkcore.createNote(parent, body)).asJsonObject
 
 fun JsonObject.checked(): JsonObject {
     require(get("version").asInt == 1)
@@ -61,39 +51,9 @@ fun JsonObject.checked(): JsonObject {
     return this
 }
 
-// Android adds folders but leaves folder metadata, smart rules and unknown fields intact.
-fun merge(local: JsonObject, remote: JsonObject, base: JsonObject?): JsonObject {
-    if (remote == base) return local
-    val result = remote.deepCopy()
-    val home = remote.folders.first().id
-    val oldHome = local.folders.first().id
-    require(base == null || home == oldHome) { "서버 보관함이 바뀌었습니다." }
-    val known = (remote.folders + base?.folders.orEmpty()).map { it.id }.toSet()
-    local.folders.drop(1).filter { it.id !in known }.forEach {
-        result.getAsJsonArray("folders").add(it)
-    }
-    val folders = result.folders.map { it.id }.toSet()
-    val previous = base?.notes.orEmpty().associateBy { it.id }
-    val theirs = remote.notes.associateBy { it.id }
-    val combined = result.notes.associateBy { it.id }.toMutableMap()
-    for (item in local.notes) {
-        val before = previous[item.id]
-        if (item == before) continue // Also propagates permanent deletions from macOS.
-        val edit = item.deepCopy()
-        if (edit.text("folder") == oldHome || edit.text("folder") !in folders) {
-            edit.addProperty("folder", home)
-        }
-        val other = theirs[item.id]
-        if (other == edit) continue
-        if (other != null && other != before) {
-            edit.addProperty("id", uuid())
-            edit.addProperty("body", "충돌 사본\n" + edit.text("body"))
-        }
-        combined[edit.id] = edit
-    }
-    result.add("notes", JsonArray().apply { combined.values.forEach { add(it) } })
-    return result.checked()
-}
+fun merge(local: JsonObject, remote: JsonObject, base: JsonObject?): JsonObject =
+    com.google.gson.JsonParser.parseString(uniffi.inkcore.mergeLibrary(
+        local.toString(), remote.toString(), base?.toString())).asJsonObject.checked()
 
 // Only resolve local Inkblot media IDs. Never follow a URL found in Markdown.
 data class Media(val name: String, val path: String)

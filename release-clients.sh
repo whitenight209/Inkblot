@@ -14,8 +14,16 @@ if [[ $# -gt 0 ]]; then
   commit=$(git rev-parse HEAD)
   gh auth status >/dev/null
 fi
-(cd clients/macos && ./build.sh)
-(cd clients/android && ./gradlew assembleRelease testReleaseUnitTest lintRelease)
+# Generate the shared bindings once before parallel client builds.
+core/build.sh
+(cd clients/macos && INKBLOT_CORE_READY=1 ./build.sh) &
+mac_job=$!
+(cd clients/android && ./gradlew -PbindingsReady assembleRelease testReleaseUnitTest lintRelease) &
+android_job=$!
+failed=0
+wait "$mac_job" || failed=1
+wait "$android_job" || failed=1
+[[ $failed -eq 0 ]] || exit 1
 app="$PWD/clients/macos/dist/Inkblot.app"
 mac=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 dir="$PWD/clients/android/app/build/outputs/apk/release"
@@ -26,18 +34,12 @@ zip="$out/Inkblot-$mac-macOS-arm64.zip"
 apk="$out/Inkblot-$android-Android.apk"
 ditto -c -k --keepParent "$app" "$zip"
 (cd clients/macos
- swift Tools/SignUpdate.swift "$HOME/.inkblot/thoth-update.key" "$zip"
- INKBLOT_UPDATE_TEST_ZIP="$zip" INKBLOT_UPDATE_TEST_VERSION="$mac" swift test --filter 'UpdateTests|SyncTests|PublicationTests')
+ swift Tools/SignUpdate.swift "$HOME/.inkblot/inkblot-update.key" "$zip"
+ INKBLOT_UPDATE_TEST_ZIP="$zip" INKBLOT_UPDATE_TEST_VERSION="$mac" swift test --filter 'UpdateTests|CoreTests|SyncTests|PublicationTests')
 "$signer" sign --ks "$keys/inkblot.p12" --ks-key-alias inkblot --ks-pass "file:$keys/password" \
   --v4-signing-enabled false --out "$apk" "$dir/app-release-unsigned.apk"
 "$signer" verify "$apk"
-# Installed Thoth clients look for the old filenames.
 files=("$zip" "$zip.sig" "$apk")
-for file in "$zip" "$zip.sig" "$apk"; do
-  alias="$out/Thoth-${file##*/Inkblot-}"
-  cp "$file" "$alias"
-  files+=("$alias")
-done
 (cd "$out"
  shasum -a 256 "${files[@]##*/}" > SHA256SUMS
  shasum -a 256 -c SHA256SUMS)
