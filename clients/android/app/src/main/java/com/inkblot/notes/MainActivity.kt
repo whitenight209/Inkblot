@@ -102,7 +102,7 @@ fun Settings(book: Notebook, close: () -> Unit) {
     var url by remember { mutableStateOf(book.endpoint) }
     var token by remember { mutableStateOf(book.token) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = close, title = { Text("Thoth 설정") },
+    AlertDialog(onDismissRequest = close, title = { Text("Inkblot 설정") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 UpdateSettings()

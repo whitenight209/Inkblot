@@ -33,7 +33,7 @@ private const val MAX_APK = 100_000_000L
 private val versionPattern = Regex("""(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)""")
 
 internal data class AndroidRelease(val version: String, val size: Long, val digest: String) {
-    val url get() = "https://github.com/$REPO/releases/download/android-v$version/Thoth-$version-Android.apk"
+    val url get() = "https://github.com/$REPO/releases/download/android-v$version/Inkblot-$version-Android.apk"
 }
 
 internal fun androidUpdate(json: String, installed: String): AndroidRelease? {
@@ -50,7 +50,7 @@ internal fun androidUpdate(json: String, installed: String): AndroidRelease? {
     val version = newest.text("tag_name").removePrefix("android-v")
     if (order.compare(version, installed) <= 0) return null
     val asset = newest["assets"].asJsonArray.map { it.asJsonObject }
-        .single { it.text("name") == "Thoth-$version-Android.apk" }
+        .single { it.text("name") == "Inkblot-$version-Android.apk" }
     val size = asset["size"].asLong
     val digest = asset.text("digest")
     require(size in 1..MAX_APK && digest.matches(Regex("sha256:[a-f0-9]{64}")))
@@ -62,7 +62,7 @@ private fun fetch(url: String, limit: Long, output: java.io.OutputStream) {
     try {
         connection.connectTimeout = 12000
         connection.readTimeout = 30000
-        connection.setRequestProperty("User-Agent", "Thoth-Android")
+        connection.setRequestProperty("User-Agent", "Inkblot-Android")
         require(connection.responseCode == 200 && connection.url.protocol == "https")
         require(connection.contentLengthLong <= limit)
         connection.inputStream.use { stream ->
@@ -91,7 +91,7 @@ private fun download(app: Application): Pair<AndroidRelease, File>? {
     val metadata = java.io.ByteArrayOutputStream()
     fetch("https://api.github.com/repos/$REPO/releases?per_page=30", 2_000_000, metadata)
     val release = androidUpdate(metadata.toString("UTF-8"), requireNotNull(installed.versionName)) ?: return null
-    val file = File(app.cacheDir, "thoth-update.apk")
+    val file = File(app.cacheDir, "inkblot-update.apk")
     fun valid(): Boolean {
         if (file.length() != release.size) return false
         val hash = MessageDigest.getInstance("SHA-256")
@@ -149,7 +149,7 @@ class InstallResult : BroadcastReceiver() {
                 val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-            PackageInstaller.STATUS_SUCCESS -> File(context.cacheDir, "thoth-update.apk").delete()
+            PackageInstaller.STATUS_SUCCESS -> File(context.cacheDir, "inkblot-update.apk").delete()
             else -> android.widget.Toast.makeText(context, "업데이트가 설치되지 않았습니다.", android.widget.Toast.LENGTH_LONG).show()
         }
     }
@@ -181,7 +181,7 @@ class Updater(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 ready = withContext(Dispatchers.IO) { download(app) }
-                status = ready?.let { "Thoth ${it.first.version} 설치" } ?: "최신 버전입니다"
+                status = ready?.let { "Inkblot ${it.first.version} 설치" } ?: "최신 버전입니다"
                 pending = automatic && app.packageManager.canRequestPackageInstalls()
             } catch (_: Exception) {
                 status = "확인 실패 · 다시 시도"
@@ -224,7 +224,7 @@ fun UpdateBanner(book: Notebook, updater: Updater = viewModel()) {
                 if (context.packageManager.canRequestPackageInstalls()) updater.applyUpdate(book)
                 else permission.launch(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}")))
-            }) { Text("Thoth ${candidate.first.version} 업데이트 · 설치") }
+            }) { Text("Inkblot ${candidate.first.version} 업데이트 · 설치") }
             TextButton({ updater.ready = null; updater.pending = false }) { Text("나중에") }
         }
     }
