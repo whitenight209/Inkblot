@@ -94,5 +94,24 @@ struct SyncTests {
     }
     let updated = try await a.pull(sent)
     #expect(updated?.library == db)
+    let dest = Folder(name: "하위", parent: db.folders[0].id)
+    db.folders.append(dest)
+    db.notes.append(Note(folder: db.folders[0].id, body: "둘째"))
+    db.notes.append(Note(folder: db.folders[0].id, body: "남는 메모"))
+    let ids = db.notes.prefix(2).map(\.id).map(\.uuidString)
+    let initial = try await a.push(db, over: updated)
+    let initialReply = try await b.pull(updated)
+    var cursor = try #require(initialReply)
+    #expect(cursor.tag == initial.tag)
+    for (trash, folder) in [(false, Optional(dest.id.uuidString)), (false, nil), (true, nil)] {
+      db = try Library.fromCore(editSelection(library: db.coreJSON(), ids: ids, inTrash: trash, folder: folder))
+      let pushed = try await a.push(db, over: cursor)
+      let reply = try await b.pull(cursor)
+      cursor = try #require(reply)
+      #expect(cursor.tag == pushed.tag)
+      #expect(cursor.library == db)
+    }
+    #expect(cursor.library.notes.map(\.title) == ["남는 메모"])
+
   }
 }

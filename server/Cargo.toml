@@ -1,0 +1,20 @@
+[package]
+name = "inkblot-server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+inkcore = {path = "../core"}
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread","macros","net","fs","io-util","signal"] }
+tokio-util = {version = "0.7", features=["io"]}
+futures-util = "0.3"
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tempfile = "3"
+regex = "1"
+anyhow = "1"
+
+[dev-dependencies]
+tower = { version="0.5", features=["util"] }

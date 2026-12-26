@@ -258,7 +258,7 @@ extension Delegate: NSMenuDelegate {
     } else {
       (list.documentView as? NotesTable)?.update(model)
     }
-    countLabel.stringValue = "메모 \(w.results.count)개"
+    countLabel.stringValue = w.batch.isEmpty ? "메모 \(w.results.count)개" : "\(w.batch.count)개 선택"
     empty.stringValue = w.query.isEmpty ? "메모 없음" : "검색 결과 없음"
     empty.isHidden = !w.results.isEmpty
     for key in ["format", "task", "table", "insert", "file"] {
@@ -311,7 +311,9 @@ extension Delegate: NSMenuDelegate {
     case "sidebar": toggleSidebar(nil)
     case "folder": w.perform(.folder)
     case "gallery": w.gallery.toggle()
-    case "trash": if let n = w.current { w.delete(n) }
+    case "trash":
+      if !w.batch.isEmpty { w.applySelection(w.batch) }
+      else if let n = w.current { w.delete(n) }
     case "new": w.create()
     case "task": w.format(.task)
     case "table": w.format(.table)

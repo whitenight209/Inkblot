@@ -91,17 +91,30 @@ pub fn merge_library(local: String, remote: String, base: Option<String>) -> Res
 // The manifest carries order and permanent deletions. Unchanged notes stay on the peer.
 #[uniffi::export]
 pub fn make_delta(library: String, base: String) -> Result<String> {
-    let mut next = parse(&library)?;
-    let prev = parse(&base)?;
+    delta_since(&library, &manifest(&base)?)
+}
+
+use sha2::{Digest, Sha256};
+pub type Manifest = HashMap<String, [u8; 32]>;
+fn digest(n: &V) -> [u8; 32] {
+    Sha256::digest(n.to_string()).into()
+}
+
+pub fn manifest(library: &str) -> Result<Manifest> {
+    let db = parse(library)?;
+    validate(&db)?;
+    array(&db["notes"])?
+        .iter()
+        .map(|n| Ok((id(n)?.to_string(), digest(n))))
+        .collect()
+}
+
+pub fn delta_since(library: &str, old: &Manifest) -> Result<String> {
+    let mut next = parse(library)?;
     validate(&next)?;
-    validate(&prev)?;
-    let old = index(&prev["notes"])?;
-    let rows = array(&next["notes"])?;
-    let order = rows.iter().map(|v| v["id"].clone()).collect();
-    next["notes"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|n| old.get(n["id"].as_str().unwrap()).copied() != Some(n));
+    let rows = next["notes"].as_array_mut().ok_or(Failure::Invalid)?;
+    let order = rows.iter().map(|n| n["id"].clone()).collect();
+    rows.retain(|n| old.get(n["id"].as_str().unwrap()) != Some(&digest(n)));
     next["noteOrder"] = V::Array(order);
     Ok(next.to_string())
 }
@@ -111,10 +124,19 @@ pub fn apply_delta(payload: String, base: String) -> Result<String> {
     let prev = parse(&base)?;
     if let Some(order) = next.get("noteOrder") {
         let mut known = index(&prev["notes"])?;
-        known.extend(index(&next["notes"])?);
+        let changed = index(&next["notes"])?;
+        let mut pending: HashSet<_> = changed.keys().copied().collect();
+        if pending.len() != array(&next["notes"])?.len() {
+            return Err(Failure::Invalid);
+        }
+        known.extend(changed);
         let mut rows = vec![];
         for k in array(order)? {
+            pending.remove(string(k)?);
             rows.push(known.remove(string(k)?).ok_or(Failure::Invalid)?.clone());
+        }
+        if !pending.is_empty() {
+            return Err(Failure::Invalid);
         }
         next["notes"] = V::Array(rows);
         next.as_object_mut().unwrap().remove("noteOrder");

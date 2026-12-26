@@ -20,7 +20,7 @@ import AppKit
     table.style = .inset
     table.backgroundColor = .clear
     table.intercellSpacing = .init(width: 0, height: 2)
-    table.allowsMultipleSelection = false
+    table.allowsMultipleSelection = true
     table.allowsEmptySelection = false
     table.allowsColumnResizing = false
     table.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -94,9 +94,23 @@ import AppKit
         reloadData()
       }
     }
+    let w = next.workspace
+    if !w.batch.isEmpty {
+      let indexes = IndexSet(rows.indices.filter { i in
+        guard let id = rows[i].note?.id else { return false }
+        return w.batch.contains(id)
+      })
+      if indexes.count > 1 {
+        if indexes.count != w.batch.count { w.batch = Set(indexes.compactMap { rows[$0].note?.id }) }
+        if indexes != selectedRowIndexes { selectRowIndexes(indexes, byExtendingSelection: false) }
+        previous = selected
+        return
+      }
+      w.batch = []
+    }
     let id = pending ?? selected
     if let id, let target = rows.firstIndex(where: { $0.note?.id == id }) {
-      if target != selectedRow {
+      if target != selectedRow || numberOfSelectedRows != 1 {
         selectRowIndexes(IndexSet(integer: target), byExtendingSelection: false)
       }
       if previous != selected && pending == nil { scrollRowToVisible(target) }
@@ -158,15 +172,14 @@ import AppKit
     let index = row(at: convert(event.locationInWindow, from: nil))
     guard rows.indices.contains(index), rows[index].note != nil else { return }
     window?.makeFirstResponder(self)
-    if selectedRow != index {
-      selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-    }
     super.mouseDown(with: event)
   }
   func tableViewSelectionDidChange(_ notification: Notification) {
     guard !updating, rows.indices.contains(selectedRow), let id = rows[selectedRow].note?.id,
       let workspace = model?.workspace
     else { return }
+    let selection = Set(selectedRowIndexes.compactMap { rows[$0].note?.id })
+    workspace.batch = selection.count > 1 ? selection : []
     pending = id
     let origin = workspace.selection
     // Paint only the native table before starting the detail transition.
@@ -184,11 +197,18 @@ import AppKit
       workspace.selection = id
     }
   }
+  override func selectAll(_ sender: Any?) {
+    guard let w = model?.workspace else { return }
+    w.visibleRows = max(w.visibleRows, w.results.count)
+    update(w.listing())
+    let indexes = IndexSet(rows.indices.filter { rows[$0].note != nil })
+    selectRowIndexes(indexes, byExtendingSelection: false)
+  }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 51 || event.keyCode == 117, rows.indices.contains(selectedRow),
       let n = rows[selectedRow].note, let w = model?.workspace
     {
-      w.delete(n)
+      if w.batch.isEmpty { w.delete(n) } else { w.applySelection(w.batch) }
     } else {
       super.keyDown(with: event)
     }
@@ -204,6 +224,20 @@ import AppKit
   }
   static func populate(_ menu: NSMenu, _ n: Note, _ w: Workspace) {
     menu.autoenablesItems = false
+    if w.batch.contains(n.id) {
+      let ids = w.batch
+      let sources = Set(w.db.notes.filter { ids.contains($0.id) }.map(\.folder))
+      let move = menu.branch("메모 \(ids.count)개 이동")
+      move.autoenablesItems = false
+      for dest in w.db.descendantsList() {
+        let item = NoteMenuItem(w.db.path(dest)) { w.applySelection(ids, to: dest.id) }
+        item.isEnabled = w.scope == .trash || sources != [dest.id]
+        move.addItem(item)
+      }
+      let label = w.scope == .trash ? "영구 삭제…" : "삭제…"
+      menu.command("메모 \(ids.count)개 " + label) { w.applySelection(ids) }
+      return
+    }
     func item(_ title: String, _ action: @escaping () -> Void) {
       menu.addItem(NoteMenuItem(title, action))
     }

@@ -29,3 +29,26 @@ class CoreTest {
         } finally { file.delete() }
     }
 }
+
+class BatchTest {
+    @Test fun moveDeleteAndRestore() {
+        var db = library()
+        val home = db.folders.first().id
+        val nested = folder("하위").apply { addProperty("parent", home) }
+        db.getAsJsonArray("folders").add(nested)
+        repeat(3) { db.getAsJsonArray("notes").add(note(home, "메모 $it")) }
+        val ids = db.notes.take(2).map { it.id }
+        fun apply(trash: Boolean, target: String?) {
+            db = JsonParser.parseString(editSelection(db.toString(), ids, trash, target)).asJsonObject.checked()
+        }
+        apply(false, nested.id)
+        assertEquals(listOf(nested.id, nested.id, home), db.notes.map { it.text("folder") })
+        apply(false, null)
+        assertEquals(2, db.notes.count { it.deleted })
+        apply(true, home)
+        assertFalse(db.notes.any { it.deleted || it.text("folder") != home })
+        apply(false, null)
+        apply(true, null)
+        assertEquals("메모 2", db.notes.single().plain)
+    }
+}

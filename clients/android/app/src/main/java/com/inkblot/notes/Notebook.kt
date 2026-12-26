@@ -148,6 +148,19 @@ class Notebook(app: Application) : AndroidViewModel(app) {
         query = ""
     }
 
+    fun applySelection(ids: Set<String>, folder: String?) {
+        try {
+            val result = uniffi.inkcore.editSelection(db.toString(), ids.toList(), scope == "trash", folder)
+            val next = JsonParser.parseString(result).asJsonObject.checked()
+            selected = null
+            replace(next)
+            save()
+            sync()
+        } catch (_: uniffi.inkcore.Failure) {
+            problem = "목록이 변경되었습니다. 다시 선택하세요."
+        }
+    }
+
     fun command(id: String, command: uniffi.inkcore.NoteCommand, folder: String? = null) {
         val current = db.notes.find { it.id == id } ?: return
         val next = try {

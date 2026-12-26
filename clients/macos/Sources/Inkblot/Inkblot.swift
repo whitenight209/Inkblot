@@ -116,6 +116,7 @@ enum Mode: String, CaseIterable {
   var scope: Scope? = .all {
     didSet {
       if scope != oldValue {
+        batch = []
         visibleRows = 80
         query = ""
         if case .folder(let id) = scope { collapsed.subtract(db.ancestors(id).map { $0.id }) }
@@ -123,9 +124,11 @@ enum Mode: String, CaseIterable {
       }
     }
   }
+  var batch = Set<UUID>() { didSet { if oldValue != batch { invalidate() } } }
   var selection: UUID? {
     didSet {
       if oldValue != selection {
+        if let selection, !batch.contains(selection) { batch = [] }
         mode = .rich
         invalidate()
       }
@@ -134,6 +137,7 @@ enum Mode: String, CaseIterable {
   var query = "" {
     didSet {
       if query != oldValue {
+        batch = []
         visibleRows = 80
         invalidate()
       }
@@ -154,6 +158,7 @@ enum Mode: String, CaseIterable {
   }
   var gallery: Bool {
     didSet {
+      batch = []
       Session.preferences.set(gallery, forKey: "gallery")
       invalidate()
     }

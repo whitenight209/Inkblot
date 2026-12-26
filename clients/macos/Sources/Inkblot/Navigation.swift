@@ -148,10 +148,11 @@ import AppKit
     _ v: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
     guard info.draggingSource is NotesTable, case .folder(let dest) = (item as? Node)?.scope,
-      let id = UUID(uuidString: info.draggingPasteboard.string(forType: .string) ?? "")
+      let items = info.draggingPasteboard.pasteboardItems, !items.isEmpty, let w
     else { return false }
-    w?.move(id, to: dest)
-    return true
+    let ids = Set(items.compactMap { UUID(uuidString: $0.string(forType: .string) ?? "") })
+    guard ids.count == items.count else { return false }
+    return w.applySelection(ids, to: dest)
   }
   override func menu(for event: NSEvent) -> NSMenu? {
     guard let w else { return nil }

@@ -10,6 +10,10 @@ mod sync;
 mod transport;
 mod tree;
 
+pub use model::edit_selection;
+pub use store::{load_library, load_sync, save_library};
+pub use sync::{apply_delta, delta_since, make_delta, manifest, Manifest};
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum Failure {
     #[error("HTTP {status}")]
@@ -45,6 +49,9 @@ fn parse(s: &str) -> Result<V> {
 }
 fn id(v: &V) -> Result<&str> {
     let s = string(&v["id"])?;
+    if s.len() != 36 {
+        return Err(Failure::Invalid);
+    }
     Uuid::parse_str(s).map_err(|_| Failure::Invalid)?;
     Ok(s)
 }
@@ -61,7 +68,11 @@ fn validate(db: &V) -> Result<()> {
     let mut seen = HashSet::new();
     for key in ["folders", "smart", "notes"] {
         for item in array(&db[key])? {
-            if !seen.insert(id(item)?.to_uppercase()) {
+            if (key != "notes" && !item["name"].is_string())
+                || (key == "smart" && !item["query"].is_string())
+                || (key == "folders" && !item["parent"].is_null() && !item["parent"].is_string())
+                || !seen.insert(id(item)?.to_uppercase())
+            {
                 return Err(Failure::Invalid);
             }
         }

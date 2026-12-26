@@ -36,6 +36,7 @@ fun ActionIcon(icon: ImageVector, label: String, click: () -> Unit) {
     IconButton(click) { Icon(icon, label, tint = colors.primary) }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Workspace(book: Notebook) {
     var folders by rememberSaveable { mutableStateOf(true) }
@@ -76,22 +77,16 @@ fun Workspace(book: Notebook) {
             }
             if (showList) {
                 Column(if (wide) Modifier.fillMaxHeight().width(294.dp) else Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (!wide) TextButton({ folders = true }) {
-                            Icon(Icons.Outlined.ChevronLeft, null)
-                            Text("폴더", fontSize = 17.sp)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (book.enabled && !book.busy && current == null)
-                            ActionIcon(Icons.Outlined.Refresh, "지금 동기화") { book.sync() }
-                        if (!wide) ActionIcon(Icons.Outlined.Settings, "동기화 설정") { if (book.selected != null) book.closeNote(); settings = true }
+                    var selecting by remember(book.scope, book.query) { mutableStateOf(false) }
+                    var chosen by remember(book.scope, book.query) { mutableStateOf(emptySet<String>()) }
+                    var dialog by remember(book.scope, book.query) { mutableStateOf("") }
+                    fun finish() { dialog = ""; chosen = emptySet(); selecting = false }
+                    fun start(ids: Set<String>) {
+                        if (current != null) book.closeNote()
+                        chosen = ids
+                        selecting = true
                     }
-                    Heading(when (book.scope) {
-                        "" -> "모든 메모"
-                        "trash" -> "최근 삭제된 항목"
-                        else -> book.db.folders.find { it.id == book.scope }?.text("name") ?: "메모"
-                    })
-                    Search(book)
+                    BackHandler(selecting) { finish() }
                     val indexed by produceState(emptySet<String>(), book.query, book.db) {
                         value = emptySet()
                         value = book.search(book.query)
@@ -102,6 +97,66 @@ fun Workspace(book: Notebook) {
                                 (book.scope in listOf("", "trash") || it.text("folder") == book.scope) &&
                                 (it.id in indexed || it.plain.contains(book.query.trim(), true))
                         }.sortedByDescending { stamp(it) }
+                    }
+                    val visible = remember(rows) { rows.map { it.id }.toSet() }
+                    val selected = chosen.intersect(visible)
+                    val trash = book.scope == "trash"
+                    if (selecting) {
+                        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ chosen = if (selected == visible) emptySet() else visible }) {
+                                Text(if (selected == visible) "선택 해제" else "전체 선택")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("${selected.size}개 선택")
+                            Spacer(Modifier.weight(1f))
+                            TextButton({ finish() }) { Text("취소") }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!wide) TextButton({ folders = true }) {
+                                Icon(Icons.Outlined.ChevronLeft, null)
+                                Text("폴더", fontSize = 17.sp)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton({ start(emptySet()) }, enabled = rows.isNotEmpty()) { Text("선택") }
+                            if (book.enabled && !book.busy && current == null)
+                                ActionIcon(Icons.Outlined.Refresh, "지금 동기화") { book.sync() }
+                            if (!wide) ActionIcon(Icons.Outlined.Settings, "동기화 설정") { if (book.selected != null) book.closeNote(); settings = true }
+                        }
+                    }
+                    Heading(when (book.scope) {
+                        "" -> "모든 메모"
+                        "trash" -> "최근 삭제된 항목"
+                        else -> book.db.folders.find { it.id == book.scope }?.text("name") ?: "메모"
+                    })
+                    if (!selecting) Search(book)
+                    if (dialog == "move") {
+                        val foldersByID = book.db.folders.associateBy { it.id }
+                        val sources = rows.filter { it.id in selected }.map { it.text("folder") }.toSet()
+                        AlertDialog(onDismissRequest = { dialog = "" },
+                            title = { Text("${selected.size}개 메모 이동") },
+                            text = { LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                                for (dest in foldersByID.values) item(key = dest.id) {
+                                    val path = generateSequence(dest) { foldersByID[it.text("parent")] }
+                                        .map { it.text("name") }.toList().asReversed().joinToString(" › ")
+                                    TextButton({
+                                        book.applySelection(selected, dest.id)
+                                        finish()
+                                    }, enabled = selected.isNotEmpty() && (trash || sources != setOf(dest.id)),
+                                        modifier = Modifier.fillMaxWidth()) {
+                                        Text(path, Modifier.fillMaxWidth())
+                                    }
+                                }
+                            } }, confirmButton = { TextButton({ dialog = "" }) { Text("취소") } })
+                    } else if (dialog == "delete") {
+                        AlertDialog(onDismissRequest = { dialog = "" },
+                            title = { Text("메모 ${selected.size}개를 " + if (trash) "영구 삭제할까요?" else "삭제할까요?") },
+                            text = { Text(if (trash) "영구 삭제한 메모는 복구할 수 없습니다." else "최근 삭제된 항목으로 이동합니다.") },
+                            confirmButton = { TextButton({
+                                book.applySelection(selected, null)
+                                finish()
+                            }, enabled = selected.isNotEmpty()) { Text(if (trash) "영구 삭제" else "삭제", color = colors.error) } },
+                            dismissButton = { TextButton({ dialog = "" }) { Text("취소") } })
                     }
                     val today = LocalDate.now()
                     val grouped = rows.groupBy { section(it, today) }.toSortedMap(compareBy { sections.indexOf(it) })
@@ -115,17 +170,35 @@ fun Workspace(book: Notebook) {
                             itemsIndexed(entries, key = { _, n -> n.id }) { index, n ->
                                 val top = if (index == 0) 13.dp else 0.dp
                                 val bottom = if (index == entries.lastIndex) 13.dp else 0.dp
-                                val active = book.selected == n.id
+                                val active = if (selecting) n.id in selected else book.selected == n.id
                                 Column(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom))
                                     .background(if (active) colors.secondaryContainer else colors.surface)
-                                    .clickable { book.selected = n.id }.padding(start = 16.dp)) {
-                                    NoteRow(n, today)
+                                    .combinedClickable(
+                                        onLongClick = { if (!selecting) start(setOf(n.id)) },
+                                        onClick = {
+                                            if (!selecting) book.selected = n.id
+                                            else chosen = if (active) selected - n.id else selected + n.id
+                                        }).padding(start = 16.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (selecting) Checkbox(active, null, Modifier.padding(end = 12.dp))
+                                        NoteRow(n, today)
+                                    }
                                     if (index < entries.lastIndex) HorizontalDivider(thickness = 0.5.dp)
                                 }
                             }
                         }
                     }
-                    Bar("메모 ${rows.size}개", if (book.scope == "trash") null else Icons.Outlined.EditNote,
+                    if (selecting) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton({ dialog = "move" }, enabled = selected.isNotEmpty()) {
+                            Icon(Icons.Outlined.Folder, null)
+                            Text(" 이동")
+                        }
+                        TextButton({ dialog = "delete" }, enabled = selected.isNotEmpty()) {
+                            Icon(Icons.Outlined.Delete, null)
+                            Text(if (trash) " 영구 삭제" else " 삭제")
+                        }
+                    } else Bar("메모 ${rows.size}개", if (book.scope == "trash") null else Icons.Outlined.EditNote,
                         "새 메모") { book.create() }
                 }
                 if (wide) VerticalDivider()

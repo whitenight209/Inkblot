@@ -60,6 +60,26 @@ extension Workspace {
     organize(id, .move, folder: folder)
     if selection == id && !results.contains(where: { $0.id == id }) { selectFirst() }
   }
+  @discardableResult
+  func applySelection(_ ids: Set<UUID>, to folder: UUID? = nil) -> Bool {
+    guard !ids.isEmpty else { return false }
+    let trash = scope == .trash
+    if folder == nil && (trash || ids.count > 1) {
+      let title = "메모 \(ids.count)개를 " + (trash ? "영구 삭제할까요?" : "삭제할까요?")
+      guard confirm(title, trash ? "삭제한 메모는 복구할 수 없습니다." : "최근 삭제된 항목으로 이동합니다.") else { return false }
+    }
+    do {
+      let result = try editSelection(library: db.coreJSON(), ids: ids.map(\.uuidString),
+                                     inTrash: trash, folder: folder?.uuidString)
+      store.db = try Library.fromCore(result)
+      batch = []
+      if !results.contains(where: { $0.id == selection }) { selectFirst() }
+      return true
+    } catch {
+      message = "목록이 변경되었습니다. 다시 선택하세요."
+      return false
+    }
+  }
   func delete(_ n: Note) {
     if n.deleted == nil {
       organize(n.id, .trash)
