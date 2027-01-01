@@ -99,6 +99,19 @@ pub fn encode(s: &str) -> V {
                 continue;
             }
         }
+        let trimmed = row.trim_start_matches([' ', '\t']);
+        if trimmed.len() < row.len() && (trimmed.starts_with("- [x] ") || trimmed.starts_with("- [ ] ")) {
+            if let Some(parent) = blocks.last().and_then(tasks::depth) {
+                let spaces: usize = row[..row.len() - trimmed.len()].bytes()
+                    .map(|c| if c == b'\t' { 2 } else { 1 }).sum();
+                if spaces % 2 == 0 {
+                    let mut task = line(trimmed);
+                    tasks::set_depth(&mut task, (spaces / 2).min(parent + 1).min(tasks::MAX_DEPTH));
+                    blocks.push(task);
+                    continue;
+                }
+            }
+        }
         blocks.push(line(row))
     }
     json!({"type":"doc","content":blocks})
@@ -177,11 +190,10 @@ fn render(node: &V) -> Result<String> {
             for (i, item) in children.iter().enumerate() {
                 let prefix = match kind {
                     "taskList" => {
-                        if item["attrs"]["checked"] == true {
-                            "- [x] ".into()
-                        } else {
-                            "- [ ] ".into()
-                        }
+                        let d = item["attrs"]["depth"].as_u64().unwrap_or(0) as usize;
+                        if d > tasks::MAX_DEPTH { return Err(Failure::Invalid); }
+                        let mark = if item["attrs"]["checked"] == true { "x" } else { " " };
+                        format!("{}- [{mark}] ", "  ".repeat(d))
                     }
                     "orderedList" => format!(
                         "{}. ",

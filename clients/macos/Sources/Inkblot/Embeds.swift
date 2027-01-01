@@ -62,11 +62,11 @@ struct Embed: Equatable {
     let host = url.host?.lowercased() ?? ""
     let parts = url.pathComponents.dropFirst()
     var code: String?
-    if host == "youtu.be" {
+    if host == "youtu.be" || host == "www.youtu.be" {
       code = parts.first
     } else if [
       "www.youtube.com", "youtube.com", "m.youtube.com", "www.youtube-nocookie.com",
-      "music.youtube.com",
+      "music.youtube.com", "youtube-nocookie.com",
     ].contains(host) {
       if ["shorts", "embed", "live"].contains(parts.first ?? "") {
         code = parts.dropFirst().first
@@ -134,7 +134,17 @@ struct Embed: Equatable {
         string: "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1&playsinline=1")
     else { return nil }
     var request = URLRequest(url: target)
-    request.setValue("https://local.inkblot.native/", forHTTPHeaderField: "Referer")
+    if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      let value = components.queryItems?.first(where: { ["t", "start"].contains($0.name) })?.value,
+      let match = value.wholeMatch(of: /(?:(\d{1,4})h)?(?:(\d{1,6})m)?(?:(\d{1,8})s?)?/),
+      !value.isEmpty {
+      let hours = match.1.flatMap { Int($0) } ?? 0
+      let minutes = match.2.flatMap { Int($0) } ?? 0
+      let seconds = match.3.flatMap { Int($0) } ?? 0
+      request.url = target.appending(queryItems: [.init(name: "start", value: String(hours * 3600 + minutes * 60 + seconds))])
+    }
+    let identifier = Bundle.main.bundleIdentifier ?? "local.inkblot.native"
+    request.setValue("https://\(identifier)/", forHTTPHeaderField: "Referer")
     return request
   }
 }

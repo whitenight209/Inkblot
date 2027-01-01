@@ -4,9 +4,11 @@ struct DocumentNode: Codable, Hashable {
   struct Attributes: Codable, Hashable {
     var level: Int?
     var checked: Bool?
+    var depth: Int?
     var start: Int?
     var language: String?
     var href: String?
+    var display: String?
   }
   var type: String
   var content: [DocumentNode]?

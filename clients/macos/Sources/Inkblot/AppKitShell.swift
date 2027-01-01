@@ -23,6 +23,13 @@ import Combine
   @objc func clicked() { handler() }
 }
 
+extension NSScrollView {
+  func useSmallScrollers() {
+    verticalScroller?.controlSize = .small
+    horizontalScroller?.controlSize = .small
+  }
+}
+
 extension NSView {
   func fill(_ child: NSView, inset: CGFloat = 0) {
     addSubview(child)
@@ -89,6 +96,7 @@ extension Delegate: NSMenuDelegate {
     let file = bar.branch("파일")
     file.delegate = self
     for action in Action.file {
+      if [.duplicate, .attach, .export, .save].contains(action) { file.addItem(.separator()) }
       let key: [Action: String] = [.new: "n", .folder: "n", .duplicate: "d", .save: "s"]
       file.command(
         action.rawValue, key[action] ?? "", action == .folder ? [.shift, .command] : .command
@@ -101,6 +109,7 @@ extension Delegate: NSMenuDelegate {
       ("실행 취소", "undo:", "z"), ("다시 실행", "redo:", "Z"), ("오리기", "cut:", "x"), ("복사", "copy:", "c"),
       ("붙여넣기", "paste:", "v"), ("삭제", "delete:", ""), ("전체 선택", "selectAll:", "a"),
     ] {
+      if key == "x" { edit.addItem(.separator()) }
       edit.addItem(withTitle: name, action: Selector(selector), keyEquivalent: key)
     }
     edit.addItem(.separator())
@@ -111,20 +120,39 @@ extension Delegate: NSMenuDelegate {
     find.tag = NSTextFinder.Action.showFindInterface.rawValue
     let format = bar.branch("포맷")
     format.delegate = self
-    for style in Style.allCases {
-      let keys: [Style: String] = [
-        .bold: "b", .italic: "i", .underline: "u", .task: "l", .table: "t",
-      ]
-      format.command(
-        style.rawValue, keys[style] ?? "",
-        style == .table ? [.command, .option] : style == .task ? [.command, .shift] : .command
-      ) { post(style) }
+    for group in Style.groups {
+      if !format.items.isEmpty { format.addItem(.separator()) }
+      for style in group {
+        if style == .code {
+          format.command(style.rawValue, "c", [.command, .shift]) { post(style) }
+          format.command("코드 블록", "c", [.command, .option, .shift]) { [weak self] in
+            (self?.workspace?.controller.view as? TreeTextView)?.run("codeBlock")
+          }
+          continue
+        }
+        let keys: [Style: String] = [
+          .bold: "b", .italic: "i", .underline: "u", .task: "l", .table: "t",
+        ]
+        format.command(
+          style.rawValue, keys[style] ?? "",
+          style == .table ? [.command, .option] : style == .task ? [.command, .shift] : .command
+        ) { post(style) }
+      }
     }
+    let insert = bar.branch("삽입")
+    insert.delegate = self
     let view = bar.branch("보기")
+    view.delegate = self
     view.command("사이드바 전환", "s", [.command, .control]) { [weak self] in
       self?.workspace?.shell.toggleSidebar(nil)
     }
-    view.command("목록 / 갤러리") { [weak self] in self?.workspace?.gallery.toggle() }
+    view.command("목록", "1") { [weak self] in self?.workspace?.gallery = false }.tag = 51
+    view.command("갤러리", "2") { [weak self] in self?.workspace?.gallery = true }.tag = 52
+    view.addItem(.separator())
+    view.command("도구 막대 사용자화…") { [weak self] in
+      self?.workspace?.shell.toolbar.runCustomizationPalette(nil)
+    }
+    view.addItem(.separator())
     view.addItem(
       withTitle: "전체 화면 전환", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"
     ).keyEquivalentModifierMask = [.control, .command]
@@ -137,6 +165,16 @@ extension Delegate: NSMenuDelegate {
     NSApp.mainMenu = bar
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
+    if menu.title == "삽입" {
+      menu.removeAllItems()
+      guard let w = workspace else { return }
+      w.shell.populateInsert(menu)
+      menu.autoenablesItems = false
+      if !w.editable || !w.window.isKeyWindow || w.window.attachedSheet != nil {
+        for item in menu.items { item.isEnabled = false }
+      }
+      return
+    }
     if let check = menu.item(withTag: 41), let automatic = menu.item(withTag: 42) {
       let updates = Updates.shared
       check.title = updates.busy ? "업데이트 확인 중…" : updates.status
@@ -146,11 +184,22 @@ extension Delegate: NSMenuDelegate {
       automatic.isEnabled = check.isEnabled
     } else {
       menu.autoenablesItems = false
+      let active = workspace?.window.isKeyWindow == true && workspace?.window.attachedSheet == nil
+      let note = workspace?.current
       for item in menu.items where item is NoteMenuItem {
-        item.isEnabled =
-          workspace != nil && workspace?.window.attachedSheet == nil
-          && (menu.title != "포맷" || workspace?.editable == true)
+        item.isEnabled = active
+        if menu.title == "포맷" { item.isEnabled = active && workspace?.editable == true }
+        if menu.title == "파일", let action = Action(rawValue: item.title) {
+          switch action {
+          case .attach: item.isEnabled = active && workspace?.editable == true
+          case .pin, .duplicate: item.isEnabled = active && note != nil && note?.deleted == nil
+          case .html, .portable, .export: item.isEnabled = active && note != nil
+          default: break
+          }
+        }
       }
+      menu.item(withTag: 51)?.state = workspace?.gallery == false ? .on : .off
+      menu.item(withTag: 52)?.state = workspace?.gallery == true ? .on : .off
     }
   }
 }
@@ -163,7 +212,6 @@ extension Delegate: NSMenuDelegate {
   let gallery = GalleryView()
   let center = NSView()
   let countLabel = NSTextField(labelWithString: "")
-  let empty = NSTextField(labelWithString: "")
   let search = NSSearchToolbarItem(itemIdentifier: .init("search"))
   let toolbar = NSToolbar(identifier: "Inkblot")
   let failure = ClickButton("") {}
@@ -196,8 +244,7 @@ extension Delegate: NSMenuDelegate {
     countLabel.alignment = .center
     countLabel.font = .systemFont(ofSize: 11)
     countLabel.textColor = .secondaryLabelColor
-    empty.textColor = .secondaryLabelColor
-    for v in [center, countLabel, empty] {
+    for v in [center, countLabel] {
       mid.addSubview(v)
       v.translatesAutoresizingMaskIntoConstraints = false
     }
@@ -210,10 +257,8 @@ extension Delegate: NSMenuDelegate {
       countLabel.bottomAnchor.constraint(equalTo: mid.bottomAnchor),
       countLabel.heightAnchor.constraint(equalToConstant: 27),
       countLabel.centerXAnchor.constraint(equalTo: mid.centerXAnchor),
-      empty.centerXAnchor.constraint(equalTo: mid.centerXAnchor),
-      empty.centerYAnchor.constraint(equalTo: mid.centerYAnchor),
     ])
-    add(sidebar.scroll, 160, 200, 350, side: true)
+    add(sidebar.scroll, 184, 200, 350, side: true)
     add(mid, 215, 270, 500)
     add(detail, 380, max(380, size.width - 472))
     w.window.contentViewController = self
@@ -221,6 +266,8 @@ extension Delegate: NSMenuDelegate {
     search.searchField.delegate = self
     search.searchField.sendsSearchStringImmediately = true
     toolbar.delegate = self
+    toolbar.allowsUserCustomization = true
+    toolbar.autosavesConfiguration = Session.demo == nil
     toolbar.displayMode = .iconOnly
     w.window.toolbarStyle = .unified
     w.window.toolbar = toolbar
@@ -239,6 +286,9 @@ extension Delegate: NSMenuDelegate {
     ])
   }
   func focusSearch() {
+    if !toolbar.items.contains(where: { $0.itemIdentifier == search.itemIdentifier }) {
+      toolbar.insertItem(withItemIdentifier: search.itemIdentifier, at: toolbar.items.count)
+    }
     search.beginSearchInteraction()
     view.window?.makeFirstResponder(search.searchField)
   }
@@ -259,12 +309,10 @@ extension Delegate: NSMenuDelegate {
       (list.documentView as? NotesTable)?.update(model)
     }
     countLabel.stringValue = w.batch.isEmpty ? "메모 \(w.results.count)개" : "\(w.batch.count)개 선택"
-    empty.stringValue = w.query.isEmpty ? "메모 없음" : "검색 결과 없음"
-    empty.isHidden = !w.results.isEmpty
     for key in ["format", "task", "table", "insert", "file"] {
       buttons[key]?.isEnabled = w.editable
     }
-    buttons["share"]?.isEnabled = w.editable
+    buttons["share"]?.isEnabled = w.current != nil && w.current?.deleted == nil
     for key in ["trash"] { buttons[key]?.isEnabled = w.current != nil }
     buttons["gallery"]?.image = NSImage(
       systemSymbolName: w.gallery ? "list.bullet" : "square.grid.2x2",
@@ -298,11 +346,35 @@ extension Delegate: NSMenuDelegate {
     guard let spec = specs[id.rawValue] else { return nil }
     let item = NSToolbarItem(itemIdentifier: id)
     item.label = spec.0
+    item.paletteLabel = spec.0
+    item.toolTip = spec.0
     let button = ClickButton(spec.0, icon: spec.1) { [weak self] in self?.invoke(id.rawValue) }
     item.view = button
     item.autovalidates = false
-    buttons[id.rawValue] = button
+    if flag {
+      buttons[id.rawValue] = button
+      w?.invalidate()
+    }
     return item
+  }
+  func populateInsert(_ menu: NSMenu) {
+    guard let w else { return }
+    let editor = w.controller.view as? TreeTextView
+    for (title, action) in TreeTextView.actions {
+      if action == "up" {
+        menu.addItem(.separator())
+        if editor?.taskCommands(menu) == true { menu.addItem(.separator()) }
+      }
+      menu.command(title) { [weak editor] in editor?.run(action) }
+      if action == "table" {
+        let table = NSMenu()
+        if editor?.tableCommands(table) == true {
+          menu.addItem(withTitle: "표 편집", action: nil, keyEquivalent: "").submenu = table
+        }
+      }
+    }
+    menu.addItem(.separator())
+    menu.command("손글씨 및 스케치…") { if let n = w.current { w.media = MediaTarget(note: n.id) } }
   }
   func invoke(_ key: String) {
     guard let w, let button = buttons[key] else { return }
@@ -312,25 +384,27 @@ extension Delegate: NSMenuDelegate {
     case "folder": w.perform(.folder)
     case "gallery": w.gallery.toggle()
     case "trash":
-      if !w.batch.isEmpty { w.applySelection(w.batch) }
-      else if let n = w.current { w.delete(n) }
+      if !w.batch.isEmpty { w.applySelection(w.batch) } else if let n = w.current { w.delete(n) }
     case "new": w.create()
     case "task": w.format(.task)
-    case "table": w.format(.table)
+    case "table":
+      if (w.controller.view as? TreeTextView)?.tableCommands(menu) != true { w.format(.table) }
     case "share":
-      if w.editable, let n = w.current {
+      if let n = w.current, n.deleted == nil {
         picker = NSSharingServicePicker(items: [n.document.plain])
         picker?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       }
     case "format":
-      for style in Style.allCases {
-        let item = menu.command(style.rawValue) { w.format(style) }
-        if (w.controller.view as? RichView)?.active(style) == true { item.state = .on }
+      for group in Style.groups {
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        for style in group {
+          menu.command(style.rawValue) { w.format(style) }
+          if style == .code {
+            menu.command("코드 블록") { (w.controller.view as? TreeTextView)?.run("codeBlock") }
+          }
+        }
       }
-    case "insert":
-      for (title, action) in TreeTextView.actions {
-        menu.command(title) { (w.controller.view as? TreeTextView)?.run(action) }
-      }
+    case "insert": populateInsert(menu)
     case "file":
       menu.command("첨부 파일 추가…") { w.perform(.attach) }
       menu.command("손글씨 및 스케치…") { if let n = w.current { w.media = MediaTarget(note: n.id) } }
@@ -351,4 +425,13 @@ extension Delegate: NSMenuDelegate {
       menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
     }
   }
+}
+
+extension Style {
+  fileprivate static let groups: [[Style]] = [
+    [.title, .heading, .sub, .plain],
+    [.bold, .italic, .underline, .strike, .highlight],
+    [.code, .link],
+    [.bullet, .number, .task, .quote, .table],
+  ]
 }

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-inkcore = {path = "../core"}
+inkcore = {path = "../core", default-features = false}
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread","macros","net","fs","io-util","signal"] }
 tokio-util = {version = "0.7", features=["io"]}

@@ -126,6 +126,8 @@ final class Sketch: FlippedView {
   var changed: (() -> Void)?
   override func draw(_ dirty: NSRect) {
     if let c = NSGraphicsContext.current?.cgContext { Paper(strokes: strokes).paint(c) }
+    NSColor.separatorColor.setStroke()
+    NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
   }
   override func mouseDown(with event: NSEvent) {
     guard editable else { return }
@@ -162,6 +164,9 @@ final class MediaPanel: FormPanel {
     if drawing {
       if !readOnly {
         let ink = Choice(Stroke.Ink.allCases.map { $0.rawValue })
+        ink.setAccessibilityLabel("펜 색상")
+        sketch.pen.setAccessibilityLabel("펜 굵기")
+        sketch.pen.toolTip = "펜 굵기"
         ink.change = { [weak self] in self?.sketch.ink = Stroke.Ink.allCases[$0] }
         row([
           ink, sketch.pen,
@@ -187,6 +192,15 @@ final class MediaPanel: FormPanel {
     self.recognized.string = recognized
     self.recognized.isEditable = !readOnly
     self.recognized.setAccessibilityLabel("이미지에서 인식한 텍스트")
+    result.borderType = .bezelBorder
+    result.autohidesScrollers = true
+    result.useSmallScrollers()
+    self.recognized.textContainerInset = NSSize(width: 4, height: 5)
+    self.recognized.font = .systemFont(ofSize: 13)
+    let caption = NSTextField(labelWithString: "인식된 텍스트")
+    caption.textColor = .secondaryLabelColor
+    caption.font = .systemFont(ofSize: 12, weight: .medium)
+    add(caption, 16)
     add(result, 74)
     if readOnly {
       accept.isHidden = true

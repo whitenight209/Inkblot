@@ -104,6 +104,7 @@ extension NSView {
     let scroll = NSScrollView()
     scroll.hasHorizontalScroller = true
     scroll.hasVerticalScroller = true
+    scroll.useSmallScrollers()
     scroll.autohidesScrollers = true
     scroll.drawsBackground = false
     scroll.documentView = self

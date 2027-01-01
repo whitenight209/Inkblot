@@ -12,7 +12,7 @@ enum Style: String, CaseIterable {
   case bold = "볼드체"
   case italic = "이탤릭체"
   case strike = "취소선"
-  case code = "모노스타일"
+  case code = "인라인 코드"
   case bullet = "글머리 기호"
   case number = "번호 목록"
   case quote = "인용문"
@@ -126,6 +126,7 @@ class SourceTextView: NSTextView {
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   func makeScroll(coordinator: Coordinator) -> NSScrollView {
     let scroll = BlockTextView.scrollableTextView()
+    scroll.useSmallScrollers()
     let v = scroll.documentView as! NSTextView
     v.isRichText = false
     v.allowsUndo = false

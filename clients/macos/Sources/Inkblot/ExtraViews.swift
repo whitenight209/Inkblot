@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
   func makeCoordinator() -> Coordinator { Coordinator($text) }
   func makeView(_ coordinator: Coordinator) -> NSScrollView {
     let scroll = BlockTextView.scrollableTextView()
+    scroll.useSmallScrollers()
     let view = scroll.documentView as! NSTextView
     view.isRichText = false
     view.layoutManager?.allowsNonContiguousLayout = true

@@ -60,7 +60,11 @@ struct InkblotTests {
     let f = s.db.folders[0].id
     s.db.notes.append(Note(folder: f, body: "첫째"))
     s.db.notes[0].body = "최종"
-    try await Task.sleep(for: .milliseconds(700))
+    // The writer posts its completion back to the main actor, shared by UI tests.
+    let deadline = ContinuousClock.now + .seconds(4)
+    while s.dirty && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
     #expect(!s.dirty)
     #expect(Store(url: url).db.notes.first?.body == "최종")
   }

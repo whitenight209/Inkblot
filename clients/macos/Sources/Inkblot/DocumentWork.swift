@@ -63,6 +63,7 @@ struct SearchRequest: Equatable {
   let trash: Bool
   let alphabetical: Bool
   let revision: UInt64
+  var accessRevision: UInt64 = 0
 
   func matches(_ notes: [Note], indexed: Set<UUID> = []) -> [UUID] {
     let words = query.split(whereSeparator: \.isWhitespace).map(String.init)

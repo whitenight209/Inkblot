@@ -9,6 +9,7 @@ import AppKit
   static func makeScroll() -> NSScrollView {
     let scroll = NSScrollView()
     scroll.hasVerticalScroller = true
+    scroll.useSmallScrollers()
     scroll.autohidesScrollers = true
     scroll.drawsBackground = false
     let table = NotesTable()
@@ -148,7 +149,7 @@ import AppKit
   private func configure(_ cell: NoteListCell, _ n: Note) {
     guard let model else { return }
     cell.show(
-      n, lines: model.workspace.store.listings.lines(for: n),
+      n, lines: model.workspace.listings.lines(for: n),
       folder: model.showFolder ? folderNames[n.folder] : nil)
   }
   func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
@@ -229,7 +230,7 @@ import AppKit
       let sources = Set(w.db.notes.filter { ids.contains($0.id) }.map(\.folder))
       let move = menu.branch("메모 \(ids.count)개 이동")
       move.autoenablesItems = false
-      for dest in w.db.descendantsList() {
+      for dest in w.destinations {
         let item = NoteMenuItem(w.db.path(dest)) { w.applySelection(ids, to: dest.id) }
         item.isEnabled = w.scope == .trash || sources != [dest.id]
         move.addItem(item)
@@ -246,13 +247,14 @@ import AppKit
       let move = NSMenuItem(title: "다음으로 이동", action: nil, keyEquivalent: "")
       let folders = NSMenu()
       folders.autoenablesItems = false
-      for f in w.db.descendantsList() {
+      for f in w.destinations {
         let dest = NoteMenuItem(w.db.path(f)) { w.move(n.id, to: f.id) }
         dest.isEnabled = f.id != n.folder
         folders.addItem(dest)
       }
       move.submenu = folders
       menu.addItem(move)
+      item("태그 편집…") { w.editTags(.note(n.id)) }
       item("메모 복제") { w.duplicate(n) }
       if n.canEdit { item("모두 체크 해제") { w.uncheckAll(n) } }
     } else {
@@ -281,7 +283,7 @@ final class NoteSelectionRow: NSTableRowView {
     var selectionDrawn: (() -> Void)?
   #endif
   override func drawSelection(in dirtyRect: NSRect) {
-    NSColor.systemYellow.withAlphaComponent(isEmphasized ? 0.42 : 0.25).setFill()
+    NSColor.controlAccentColor.withAlphaComponent(isEmphasized ? 0.19 : 0.11).setFill()
     NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 0), xRadius: 8, yRadius: 8).fill()
     #if DEBUG
       selectionDrawn?()
@@ -324,11 +326,13 @@ private final class NoteListCell: NSTableCellView {
   }
   func show(_ n: Note, lines: [String], folder: String?) {
     title.stringValue = lines.first ?? "새로운 메모"
-    status.stringValue = n.status == .published ? "게시됨" : ""
-    pencil.isHidden = n.status == .published
+    status.stringValue = n.deleted == nil && n.status == .published ? "게시됨" : ""
+    pencil.isHidden = !n.canEdit
     attachment.isHidden = n.attachments.isEmpty
-    status.textColor = .systemGreen
-    status.toolTip = n.status.title
+    status.textColor = .secondaryLabelColor
+    status.alignment = .right
+    status.toolTip = n.deleted == nil ? n.status.title : nil
+    title.toolTip = title.stringValue
     let date = n.deleted ?? n.updated
     let snippet = lines.dropFirst().joined(separator: " ")
     summary.stringValue =
@@ -343,19 +347,19 @@ private final class NoteListCell: NSTableCellView {
   }
   override func layout() {
     super.layout()
-    let width = max(0, bounds.width - 20)
-    let badge = min(width, pencil.isHidden ? ceil(status.intrinsicContentSize.width) : 16)
+    let width = max(0, bounds.width)
+    let badge = min(width, pencil.isHidden ? (status.stringValue.isEmpty ? 0 : ceil(status.intrinsicContentSize.width) + 6) : 16)
     let top = bounds.height - 29
     func place(_ field: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) {
       field.frame = NSRect(
         x: x, y: isFlipped ? bounds.height - y - 19 : y, width: max(0, w), height: 19)
     }
-    place(title, 10, top, width - badge - (attachment.isHidden ? 5 : 23))
-    place(pencil, 10 + width - badge, top, 16)
-    place(attachment, 10 + width - badge - 18, top, 16)
-    place(status, 10 + width - badge, top, badge)
-    place(summary, 10, top - 20, width)
-    place(folderIcon, 10, top - 39, 15)
-    place(folderName, 30, top - 39, width - 20)
+    place(title, 0, top, width - badge - (attachment.isHidden ? 5 : 23))
+    place(pencil, width - badge, top, 16)
+    place(attachment, width - badge - 18, top, 16)
+    place(status, width - badge, top, badge)
+    place(summary, 0, top - 20, width)
+    place(folderIcon, 0, top - 39, 15)
+    place(folderName, 20, top - 39, width - 20)
   }
 }

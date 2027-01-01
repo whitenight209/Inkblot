@@ -8,7 +8,13 @@ import AppKit
   let length = NSTextField(labelWithString: "")
   let transition = ClickButton("") {}
   let create = ClickButton("새로운 메모") {}
+  private let emptyState = NSStackView()
+  private let emptyTitle = NSTextField(labelWithString: "")
+  private let emptyIcon = NSImageView()
   let attachments = NSStackView()
+  let tagStrip = TagStrip()
+  private lazy var stripHeight = tagStrip.heightAnchor.constraint(equalToConstant: 0)
+  let addTags = ClickButton("태그 추가", icon: "tag") {}
   let head = NSStackView(), foot = NSStackView()
   var noteID: UUID?
   var mode: Mode?
@@ -21,6 +27,7 @@ import AppKit
   var files: [UUID] = []
   var panel: NSWindow?
   var panelID: UUID?
+  var relockAfterPanel = false
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
@@ -35,13 +42,32 @@ import AppKit
       guard let w = self?.w, let n = w.current else { return }
       if n.deleted != nil { w.restore(n) } else { w.requestTransition(n) }
     }
-    create.handler = { [weak self] in self?.w?.create() }
+    create.handler = { [weak self] in
+      guard let w = self?.w else { return }
+      if w.searchRequest != nil { w.query = ""; w.selectFirst() } else { w.create() }
+    }
+    emptyTitle.font = .systemFont(ofSize: 17, weight: .semibold)
+    emptyTitle.textColor = .secondaryLabelColor
+    emptyIcon.symbolConfiguration = .init(pointSize: 32, weight: .regular)
+    emptyIcon.contentTintColor = .tertiaryLabelColor
+    emptyState.orientation = .vertical
+    emptyState.alignment = .centerX
+    emptyState.spacing = 12
+    for child in [emptyIcon, emptyTitle, create] { emptyState.addArrangedSubview(child) }
     date.alignment = .center
-    head.setViews([status], in: .leading)
+    transition.controlSize = .small
+    addTags.isBordered = false
+    addTags.contentTintColor = .secondaryLabelColor
+    addTags.controlSize = .small
+    addTags.handler = { [weak self] in
+      guard let w = self?.w, let id = w.current?.id else { return }
+      w.editTags(.note(id))
+    }
+    head.setViews([status, addTags], in: .leading)
     head.setViews([date], in: .center)
     head.setViews([transition], in: .trailing)
     foot.setViews([length], in: .leading)
-    for v in [bodyPane, head, foot, attachments, create] {
+    for v in [bodyPane, head, foot, tagStrip, attachments, emptyState] {
       addSubview(v)
       v.translatesAutoresizingMaskIntoConstraints = false
     }
@@ -50,7 +76,11 @@ import AppKit
       head.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
       head.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
       attachments.leadingAnchor.constraint(equalTo: head.leadingAnchor),
-      attachments.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 4),
+      tagStrip.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 4),
+      tagStrip.leadingAnchor.constraint(equalTo: head.leadingAnchor),
+      tagStrip.trailingAnchor.constraint(equalTo: head.trailingAnchor),
+      stripHeight,
+      attachments.topAnchor.constraint(equalTo: tagStrip.bottomAnchor),
       attachments.trailingAnchor.constraint(lessThanOrEqualTo: head.trailingAnchor),
       bodyPane.leadingAnchor.constraint(equalTo: leadingAnchor),
       bodyPane.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -60,8 +90,8 @@ import AppKit
       foot.trailingAnchor.constraint(equalTo: head.trailingAnchor),
       foot.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
       foot.heightAnchor.constraint(equalToConstant: 24),
-      create.centerXAnchor.constraint(equalTo: centerXAnchor),
-      create.centerYAnchor.constraint(equalTo: centerYAnchor),
+      emptyState.centerXAnchor.constraint(equalTo: centerXAnchor),
+      emptyState.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
   }
   required init?(coder: NSCoder) { nil }
@@ -72,6 +102,11 @@ import AppKit
   func update(_ w: Workspace) {
     self.w = w
     let note = w.current
+    let hasTags = note?.assignedTags?.isEmpty == false
+    addTags.isHidden = hasTags || note?.deleted != nil
+    tagStrip.isHidden = !hasTags
+    stripHeight.constant = hasTags ? 24 : 0
+    tagStrip.update(note, in: w)
     let rebuild = noteID != note?.id || mode != w.mode || locked != !w.editable
     if rebuild {
       w.controller.view = nil
@@ -83,13 +118,21 @@ import AppKit
       locked = !w.editable
       countTask?.cancel()
       for v in [head, foot, bodyPane, attachments] { v.isHidden = note == nil }
-      create.isHidden = note != nil
+      emptyState.isHidden = note != nil
     }
     defer { sheets(w) }
-    guard let n = note else { return }
+    guard let n = note else {
+      let search = w.searchRequest != nil
+      let trash = w.scope == .trash
+      emptyIcon.image = NSImage(systemSymbolName: search ? "magnifyingglass" : trash ? "trash" : "note.text", accessibilityDescription: nil)
+      emptyTitle.stringValue = search ? "검색 결과 없음" : trash ? "최근 삭제된 메모 없음" : "메모 없음"
+      create.title = search ? "검색 지우기" : "새로운 메모"
+      create.isHidden = trash && !search
+      return
+    }
     date.stringValue = n.updated.formatted(date: .abbreviated, time: .shortened)
     status.stringValue = n.deleted == nil ? n.status.title : "최근 삭제된 항목"
-    status.textColor = n.status == .published ? .systemGreen : .secondaryLabelColor
+    status.textColor = .secondaryLabelColor
     transition.title = n.deleted != nil ? "복구" : locked ? "편집으로 전환" : "게시"
     transition.toolTip = "앱에서 읽기 전용으로 표시 · 웹 공개 없음"
     if rebuild || files != n.attachments.map({ $0.id }) {
@@ -125,6 +168,7 @@ import AppKit
         tree = existing
       } else {
         let scroll = TreeTextView.scrollableTextView()
+        scroll.useSmallScrollers()
         guard let view = scroll.documentView as? TreeTextView else { return }
         tree = view
         tree.configure(w, note: n)
@@ -143,8 +187,7 @@ import AppKit
   func updateLength() {
     length.stringValue =
       (count.map { String($0) + "자" } ?? "…")
-      + (locked
-        ? " · 읽기 전용" : w?.store.dirty == true ? " · 저장 중…" : mode == .rich ? " · ⌘Z 실행 취소" : "")
+      + (locked ? " · 읽기 전용" : w?.store.dirty == true ? " · 저장 중…" : "")
   }
   func sheets(_ w: Workspace) {
     let request = w.controller.embedRequest
@@ -161,6 +204,10 @@ import AppKit
         self?.panel = nil
         self?.panelID = nil
         end()
+        if self?.relockAfterPanel == true {
+          self?.relockAfterPanel = false
+          w.closeFolders()
+        }
         w.invalidate()
       }
     }
@@ -168,7 +215,7 @@ import AppKit
       present(
         EmbedPanel(
           request: request, draft: request.item,
-          pages: w.db.notes.filter { $0.deleted == nil && $0.id != w.selection },
+          pages: w.visibleLibrary.notes.filter { $0.deleted == nil && $0.id != w.selection },
           createPage: { try w.insertPage($0, request: request) })
       ) {
         if w.controller.embedRequest?.id == key { w.controller.embedRequest = nil }

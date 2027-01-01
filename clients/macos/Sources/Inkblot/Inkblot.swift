@@ -52,7 +52,10 @@ import Combine
       Updates.shared.start()
     }
   }
-  func applicationDidResignActive(_ notification: Notification) { Self.store?.save() }
+  func applicationDidResignActive(_ notification: Notification) {
+    // Switching Spaces also resigns active. Keep the current editor and selection.
+    Self.store?.save()
+  }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
     window.makeKeyAndOrderFront(nil)
     return true
@@ -101,6 +104,7 @@ enum Mode: String, CaseIterable {
 @MainActor final class Workspace: NSObject {
   let store: Store
   let controller = TextController()
+  let locks = FolderLocks(Session.preferences)
   let window: NSWindow
   let shell = MainSplit()
   let syncStatus = SyncStatus()
@@ -116,6 +120,7 @@ enum Mode: String, CaseIterable {
   var scope: Scope? = .all {
     didSet {
       if scope != oldValue {
+        locks.restrict(to: scope, in: db)
         batch = []
         visibleRows = 80
         query = ""
@@ -181,6 +186,14 @@ enum Mode: String, CaseIterable {
     controller.$embedRequest.sink { [weak self] _ in self?.invalidate() }.store(in: &subscriptions)
     NotificationCenter.default.addObserver(
       self, selector: #selector(command(_:)), name: actionName, object: nil)
+    for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                 NSWorkspace.sessionDidResignActiveNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(lockSession(_:)), name: name, object: nil)
+    }
+    DistributedNotificationCenter.default().addObserver(
+      self, selector: #selector(lockSession(_:)), name: Notification.Name("com.apple.screenIsLocked"),
+      object: nil, suspensionBehavior: .deliverImmediately)
     shell.install(self)
     selectFirst()
     refresh()
@@ -189,11 +202,15 @@ enum Mode: String, CaseIterable {
       Task { await regression() }
     #endif
   }
+  @objc private func lockSession(_ notification: Notification) {
+    closeFolders()
+  }
   @objc func command(_ n: Notification) {
     if let target = n.object as? UUID {
-      if db.notes.contains(where: { $0.id == target && $0.deleted == nil }) {
+      if let note = db.notes.first(where: { $0.id == target && $0.deleted == nil }) {
+        guard enterFolder(note.folder) else { return }
         query = ""
-        scope = .all
+        scope = locks.path(note.folder, in: db).isEmpty ? .all : .folder(note.folder)
         selection = target
       } else {
         message = "연결된 메모를 찾을 수 없습니다."
@@ -210,7 +227,13 @@ enum Mode: String, CaseIterable {
   }
   func refresh() {
     scheduled = false
+    locks.restrict(to: scope, in: db)
+    if case .folder(let id) = scope, closed(id) { scope = .all }
+    if let active = scope?.selectedTags, !active.isEmpty, !active.isSubset(of: Set(listings.tags)) {
+      scope = .all
+    }
     if pendingSearch != searchRequest {
+      if completedSearch?.accessRevision != searchRequest?.accessRevision { hits = [] }
       pendingSearch = searchRequest
       searchTask?.cancel()
       if searchRequest == nil {
@@ -232,7 +255,8 @@ enum Mode: String, CaseIterable {
   var searchRequest: SearchRequest? {
     guard query.contains(where: { !$0.isWhitespace }) else { return nil }
     return SearchRequest(
-      query: query, trash: scope == .trash, alphabetical: alphabetical, revision: store.revision)
+      query: query, trash: scope == .trash, alphabetical: alphabetical, revision: store.revision,
+      accessRevision: locks.revision)
   }
 
   @MainActor func runSearch() async {
@@ -242,7 +266,7 @@ enum Mode: String, CaseIterable {
       return
     }
     do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
-    let notes = db.notes
+    let notes = visibleLibrary.notes
     let file = store.url
     let indexed = !store.dirty && file.pathExtension == "db"
       && FileManager.default.fileExists(atPath: file.path)
@@ -259,12 +283,12 @@ enum Mode: String, CaseIterable {
     if changed && !found.contains(where: { $0 == selection }) { selection = found.first }
   }
   var db: Library { store.db }
-  var current: Note? { db.notes.first { $0.id == selection } }
+  var current: Note? { visibleLibrary.notes.first { $0.id == selection } }
   var results: [Note] {
     if let request = searchRequest {
-      return store.listings.matching(hits, trash: request.trash)
+      return listings.matching(hits, trash: request.trash)
     }
-    return store.listings.results(scope ?? .all, query: "", alphabetical: alphabetical)
+    return listings.results(scope ?? .all, query: "", alphabetical: alphabetical)
   }
   var destination: UUID {
     if case .folder(let id) = scope, db.folders.contains(where: { $0.id == id }) { return id }
@@ -277,9 +301,13 @@ enum Mode: String, CaseIterable {
       get: { [self] in scope },
       set: { [self] next in
         guard next != scope else { return }
-        let matches = store.listings.results(next ?? .all, query: "", alphabetical: alphabetical)
+        if case .folder(let id) = next, !enterFolder(id) {
+          invalidate()
+          return
+        }
         query = ""
         scope = next
+        let matches = listings.results(next ?? .all, query: "", alphabetical: alphabetical)
         if !matches.contains(where: { $0.id == selection }) { selection = matches.first?.id }
       })
   }
@@ -309,7 +337,7 @@ enum Mode: String, CaseIterable {
       guard nextPage.contains(id), visibleRows <= limit else { return }
       visibleRows = limit + 80
     }
-    let sections = store.listings.sections(
+    let sections = listings.sections(
       for: displayed, cache: searchRequest == nil, group: group)
 
     return NativeNoteList(

@@ -36,11 +36,21 @@ import Testing
     #expect(store.db.notes.count == 2 && store.db.notes[0].body == a.body)
   }
   @Test func syntax() throws {
-    for lang in Embed.languages {
-      let sample =
-        lang == "markdown"
-        ? "# Title" : ((SyntaxColor.languages[lang] ?? "").components(separatedBy: " ").first ?? "")
-      #expect(SyntaxColor.tokens(sample, language: lang).isEmpty == (lang == "text"))
+    // Exercise each grammar with a valid snippet instead of reading a keyword
+    // from the implementation under test.
+    let examples = [
+      "text": "plain text", "swift": "let x = 42", "python": "def main(): pass",
+      "javascript": "const x = true;", "typescript": "let x: number = 3;",
+      "java": "public class Test {}", "kotlin": "fun main() {}", "go": "package main",
+      "rust": "fn main() {}", "c": "int f() { return 1; }", "cpp": "auto x = 3;",
+      "csharp": "public class Test {}", "ruby": "def test; true; end",
+      "php": "<?php echo 1; ?>", "sql": "SELECT 1", "bash": "echo hello",
+      "html": "<div>hello</div>", "css": "a { color: red; }", "json": "{\"key\": 1}",
+      "yaml": "key: value", "markdown": "# Title"
+    ]
+    #expect(Set(examples.keys) == Set(Embed.languages))
+    for (lang, sample) in examples {
+      #expect(SyntaxColor.tokens(sample, language: lang).isEmpty == (lang == "text"), "\(lang)")
     }
     let text = "// 한글 👩🏽‍💻\nlet x = 12\nprint(\"a\")"
     let runs = SyntaxColor.tokens(text, language: "swift")

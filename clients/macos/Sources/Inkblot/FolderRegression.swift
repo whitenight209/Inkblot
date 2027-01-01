@@ -236,7 +236,7 @@
         let expected = "Group \(i) - 0"
         while true {
           await pause(2)
-          if let v = controller.view as? RichView, let w = v.window,
+          if let v = controller.view as? TreeTextView, let w = v.window,
             v.string.hasPrefix(expected), current?.folder == folders[i].id
           {
             w.displayIfNeeded()

@@ -104,7 +104,14 @@ pub fn save_library(path: String, library: String, state: Option<String>) -> Res
             .unwrap()
             .remove("document")
             .ok_or(Failure::Invalid)?;
-        let body = tree::plain(&doc)?;
+        let mut body = tree::plain(&doc)?;
+        // Append metadata to the index only. Never mutate the stored document.
+        if let Some(tags) = n["assignedTags"].as_array() {
+            for tag in tags {
+                body.push_str("\n#");
+                body.push_str(string(tag)?);
+            }
+        }
         tx.execute(
             "INSERT OR REPLACE INTO notes VALUES(?,?,?,?)",
             params![key, pos, meta.to_string(), digest],

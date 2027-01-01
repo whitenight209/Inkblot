@@ -98,6 +98,7 @@ final class NoteListIndex {
 
   func count(_ scope: Scope) -> Int {
     if case .tag(let tag) = scope { return tagCounts[tag] ?? 0 }
+    if case .tags = scope { return membership.values.count { scope.matchesTags($0.tags) } }
     return groups[scope]?.count ?? 0
   }
 
@@ -115,8 +116,8 @@ final class NoteListIndex {
         let text = n.searchable
         return words.allSatisfy { text.localizedStandardContains(String($0)) }
       }
-    } else if case .tag(let tag) = scope {
-      candidates = (groups[.all] ?? []).filter { membership[$0.id]?.tags.contains(tag) == true }
+    } else if !scope.selectedTags.isEmpty {
+      candidates = (groups[.all] ?? []).filter { scope.matchesTags(membership[$0.id]?.tags ?? []) }
     } else {
       candidates = groups[scope] ?? []
     }

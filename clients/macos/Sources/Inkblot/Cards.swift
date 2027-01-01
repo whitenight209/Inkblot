@@ -201,6 +201,7 @@ final class CardView: FlippedView {
       return list.scroller()
     default:
       let scroll = NSTextView.scrollableTextView()
+      scroll.useSmallScrollers()
       let text = scroll.documentView as! NSTextView
       text.isEditable = false
       text.drawsBackground = false

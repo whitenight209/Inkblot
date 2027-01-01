@@ -42,6 +42,9 @@ struct SyncConfig: Codable {
 extension Workspace {
   func showSettings() {
     guard Session.demo == nil else { return }
+    openPreferences()
+  }
+  func openPreferences() {
     if let settingsWindow, settingsWindow.isVisible {
       settingsWindow.makeKeyAndOrderFront(nil)
       return

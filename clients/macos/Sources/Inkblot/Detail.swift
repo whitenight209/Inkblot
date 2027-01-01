@@ -17,7 +17,8 @@ extension Workspace {
     } catch { message = error.localizedDescription }
   }
   func organize(_ id: UUID, _ command: NoteCommand, folder: UUID? = nil) {
-    guard let i = store.db.notes.firstIndex(where: { $0.id == id }) else { return }
+    guard let i = store.db.notes.firstIndex(where: { $0.id == id }),
+      !closed(store.db.notes[i].folder), folder.map(closed) != true else { return }
     do { store.db.notes[i] = try store.db.notes[i].applying(command, folder: folder) }
     catch { message = "메모 변경 실패" }
   }
@@ -34,16 +35,22 @@ extension Workspace {
     tree.format(style)
   }
   func create(body: String = "", attachments: [Attachment] = [], folder: UUID? = nil) {
-    let raw = createNote(folder: (folder ?? destination).uuidString, body: body)
-    guard var n = try? JSONDecoder().decode(Note.self, from: Data(raw.utf8)) else {
+    let target = folder ?? destination
+    if closed(target) {
+      guard enterFolder(target) else { return }
+      scope = .folder(target)
+    }
+    let extra = scope?.selectedTags.sorted() ?? []
+    guard var n = try? db.newNote(in: target, body: body, extra: extra) else {
       message = "메모 생성 실패"
       return
     }
     n.attachments = attachments
-    if case .tag(let tag) = scope, body.isEmpty { n.body = "\n\n#" + tag }
     if case .smart = scope { scope = .all }
-    if case .tag = scope, !body.isEmpty { scope = .all }
     if scope == .trash { scope = .all }
+    openNewNote(n)
+  }
+  private func openNewNote(_ n: Note) {
     query = ""
     window.makeFirstResponder(nil)
     store.db.notes.append(n)
@@ -52,9 +59,12 @@ extension Workspace {
     DispatchQueue.main.async { [self] in controller.focus() }
   }
   func duplicate(_ n: Note) {
+    guard !closed(n.folder) else { return }
     scope = .folder(n.folder)
-    create(attachments: n.attachments, folder: n.folder)
-    if let selection, selection != n.id { edit(selection) { $0.document = n.document } }
+    var copy = Note(folder: n.folder, attachments: n.attachments)
+    copy.document = n.document
+    copy.assignedTags = n.assignedTags
+    openNewNote(copy)
   }
   func move(_ id: UUID, to folder: UUID) {
     organize(id, .move, folder: folder)
@@ -62,7 +72,9 @@ extension Workspace {
   }
   @discardableResult
   func applySelection(_ ids: Set<UUID>, to folder: UUID? = nil) -> Bool {
-    guard !ids.isEmpty else { return false }
+    guard !ids.isEmpty, folder.map(closed) != true,
+      !locks.configured || ids.isSubset(of: Set(visibleLibrary.notes.map(\.id)))
+    else { return false }
     let trash = scope == .trash
     if folder == nil && (trash || ids.count > 1) {
       let title = "메모 \(ids.count)개를 " + (trash ? "영구 삭제할까요?" : "삭제할까요?")
@@ -81,6 +93,7 @@ extension Workspace {
     }
   }
   func delete(_ n: Note) {
+    guard !closed(n.folder) else { return }
     if n.deleted == nil {
       organize(n.id, .trash)
     } else if confirm("이 메모를 영구 삭제하겠습니까?", "삭제한 메모는 복구할 수 없습니다.") {
@@ -102,13 +115,14 @@ extension Workspace {
     return a.runModal() == .alertFirstButtonReturn
   }
   func folderDialog(
-    folder: Folder? = nil, smart: Bool = false, rule: Smart? = nil, parent: UUID? = nil
+    folder: Folder? = nil, smart: Bool = false, rule: Smart? = nil, parent: UUID? = nil,
+    initialTags: Set<String> = [], matchAny: Bool = false
   ) {
     let a = NSAlert()
     a.messageText = smart ? "스마트 폴더" : folder == nil ? "새로운 폴더" : "이름 변경"
     let name = NSTextField(string: folder?.name ?? rule?.name ?? "")
     name.placeholderString = "이름"
-    let filter = NSTextField(string: rule?.query ?? "")
+    let filter = NSTextField(string: rule?.query ?? initialTags.sorted().map { "#" + $0 }.joined(separator: " "))
     filter.placeholderString = "단어 또는 #태그 (선택 사항)"
     // NSAlert sizes its accessory by frame. Do not derive the field width from empty text.
     let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: smart ? 278 : 36))
@@ -129,7 +143,7 @@ extension Workspace {
     let logic = NSPopUpButton(frame: NSRect(x: 4, y: 169, width: 292, height: 26))
     if smart {
       logic.addItems(withTitles: ["다음 조건 모두 충족", "다음 조건 중 하나 이상 충족"])
-      logic.selectItem(at: rule?.any == true ? 1 : 0)
+      logic.selectItem(at: (rule?.any ?? matchAny) ? 1 : 0)
       container.addSubview(logic)
       for (i, c) in Criterion.allCases.enumerated() {
         let button = NSButton(checkboxWithTitle: c.rawValue, target: nil, action: nil)

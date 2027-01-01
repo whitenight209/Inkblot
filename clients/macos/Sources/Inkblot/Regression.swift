@@ -41,8 +41,38 @@
       guard isRegression else { return }
       func wait() async { try? await Task.sleep(for: .milliseconds(600)) }
       await wait()
+      if CommandLine.arguments.contains("--ui-audit") {
+        await auditUI()
+        exit(0)
+      }
       if CommandLine.arguments.contains("--shell-only") {
-        await shellRegression()
+        if CommandLine.arguments.contains("--check-reload") {
+          guard let dir = Session.demo,
+            let expected = try? Library.read(dir.appending(path: ".before-restart.json")),
+            db == expected else { exit(185) }
+          if CommandLine.arguments.contains("--links-only") { await smartLinkRegression(reopened: true) }
+          if CommandLine.arguments.contains("--todo-only") { checkTaskDisplay("todo-reopened") }
+          if CommandLine.arguments.contains("--locks-only") {
+            guard let folder = db.folders.first(where: { $0.name == "개인" }),
+              closed(folder.id), locks.opened.isEmpty, locks.accepts("공용 test 🐳"),
+              !results.contains(where: { $0.folder == folder.id || $0.title == "하위 문서" })
+            else { exit(193) }
+          }
+          if CommandLine.arguments.contains("--insert-only") {
+            selection = db.notes.first { $0.title == "컴포넌트 테스트" }?.id
+            await wait()
+            guard let editor = controller.view as? TreeTextView, editor.string.hasSuffix("@강릉 여행 확인"),
+              let link = editor.textStorage?.attribute(.link, at: (editor.string as NSString).range(of: "@강릉 여행").location, effectiveRange: nil),
+              editor.textView(editor, clickedOnLink: link, at: 0), current?.title == "강릉 여행"
+            else { exit(186) }
+          }
+          NSLog("AppKit restart OK")
+        } else {
+          await shellRegression()
+          store.save()
+          guard !store.dirty, let dir = Session.demo else { exit(187) }
+          do { try db.write(dir.appending(path: ".before-restart.json")) } catch { exit(188) }
+        }
         exit(0)
       }
       if CommandLine.arguments.contains("--folders-only") {

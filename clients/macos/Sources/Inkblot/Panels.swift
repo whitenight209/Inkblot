@@ -37,7 +37,9 @@ class FormPanel: NSPanel {
     contentView = canvas
     isReleasedWhenClosed = false
     let f = NSTextField(labelWithString: name)
-    f.font = .boldSystemFont(ofSize: 17)
+    f.font = .systemFont(ofSize: 17, weight: .semibold)
+    f.lineBreakMode = .byTruncatingMiddle
+    f.toolTip = name
     add(f, 26)
     errorLabel.font = .systemFont(ofSize: 12)
     errorLabel.textColor = .systemRed
@@ -68,7 +70,21 @@ class FormPanel: NSPanel {
   }
   func finish(_ extras: [NSView] = []) {
     add(errorLabel, 32)
-    row(extras + [cancel, accept])
+    var x: CGFloat = 20
+    for control in extras {
+      let w = max(84, control.fittingSize.width + 12)
+      control.frame = NSRect(x: x, y: y, width: w, height: 28)
+      canvas.addSubview(control)
+      x += w + 8
+    }
+    var right = width + 20
+    for button in [accept, cancel] where !button.isHidden {
+      let w = max(82, button.intrinsicContentSize.width + 14)
+      button.frame = NSRect(x: right - w, y: y, width: w, height: 28)
+      canvas.addSubview(button)
+      right -= w + 8
+    }
+    y += 38
     setContentSize(NSSize(width: width + 40, height: y + 10))
     recalculateKeyViewLoop()
   }

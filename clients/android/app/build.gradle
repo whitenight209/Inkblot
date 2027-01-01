@@ -11,8 +11,9 @@ android {
         applicationId 'com.inkblot.notes'
         minSdk 26
         targetSdk 36
-        versionCode 9
-        versionName '0.3.1'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        versionCode 10
+        versionName '0.3.2'
     }
     sourceSets.main.java.srcDir('../../../core/target/generated/uniffi')
     sourceSets.main.jniLibs.srcDir('../../../core/target/android')
@@ -20,11 +21,16 @@ android {
         systemProperty 'jna.library.path', file('../../../core/target/release').absolutePath
     }
     buildTypes {
+        debug {
+            if (project.hasProperty('isolatedDevice')) applicationIdSuffix '.testbed'
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+    // The existing Android updater accepts universal APKs up to 100 MB.
+    packaging { jniLibs { useLegacyPackaging = true } }
     buildFeatures { compose true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -41,6 +47,12 @@ dependencies {
     implementation 'androidx.compose.material:material-icons-extended:1.7.5'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'org.jsoup:jsoup:1.18.3'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4:1.7.5'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation "androidx.test.espresso:espresso-core:3.6.1"
+    debugImplementation 'androidx.compose.ui:ui-test-manifest:1.7.5'
     testImplementation 'junit:junit:4.13.2'
 }
 

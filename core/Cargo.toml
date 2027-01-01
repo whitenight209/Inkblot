@@ -12,9 +12,18 @@ path = "bindgen.rs"
 required-features = ["bindings"]
 
 [features]
+default = ["syntax"]
+syntax = ["dep:arborium"]
 bindings = ["uniffi/cli"]
 
 [dependencies]
+rustaco-core = "1.1.0"
+arborium = { optional = true, version = "2.18.2", features = [
+  "lang-swift", "lang-python", "lang-javascript", "lang-typescript", "lang-java",
+  "lang-kotlin", "lang-go", "lang-rust", "lang-c", "lang-cpp", "lang-c-sharp",
+  "lang-ruby", "lang-php", "lang-sql", "lang-bash", "lang-json", "lang-yaml",
+  "lang-html", "lang-css", "lang-markdown"
+] }
 uniffi = "0.29.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -191,7 +191,14 @@ final class ExportSheet: FormPanel {
   init(note: Note) {
     self.note = note
     super.init("호환 Markdown 내보내기", 510)
-    add(NSTextField(labelWithString: note.title))
+    let name = NSTextField(labelWithString: note.title)
+    name.lineBreakMode = .byTruncatingTail
+    name.toolTip = note.title
+    add(name)
+    flavor.setAccessibilityLabel("Markdown 형식")
+    preview.borderType = .bezelBorder
+    preview.autohidesScrollers = true
+    preview.useSmallScrollers()
     include.setButtonType(.switch)
     flavor.change = { [weak self] _ in self?.refresh() }
     include.handler = { [weak self] in self?.refresh() }
@@ -212,9 +219,10 @@ final class ExportSheet: FormPanel {
     let v = preview.documentView as! NSTextView
     v.isEditable = false
     v.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-    v.string =
-      (plan.losses.map { "• " + $0 } + plan.resources.map { $0.label + " → " + $0.path }).joined(
-        separator: "\n") + "\n\n" + plan.output
+    v.setAccessibilityLabel("내보내기 미리보기")
+    v.textContainerInset = NSSize(width: 6, height: 8)
+    let info = (plan.losses.map { "• " + $0 } + plan.resources.map { $0.label + " → " + $0.path })
+    v.string = info.isEmpty ? plan.output : info.joined(separator: "\n") + "\n\n" + plan.output
     v.scrollToBeginningOfDocument(nil)
   }
   func savePlan() {

@@ -19,14 +19,18 @@ import AppKit
     addTableColumn(column)
     outlineTableColumn = column
     headerView = nil
+    setAccessibilityLabel("폴더 및 태그")
     style = .sourceList
     rowHeight = 28
+    autoresizesOutlineColumn = false
     columnAutoresizingStyle = .uniformColumnAutoresizingStyle
     backgroundColor = .clear
     delegate = self
     dataSource = self
     registerForDraggedTypes([.string])
     scroll.hasVerticalScroller = true
+    scroll.useSmallScrollers()
+    scroll.autohidesScrollers = true
     scroll.drawsBackground = false
     scroll.documentView = self
     return scroll
@@ -36,20 +40,33 @@ import AppKit
   var folders = [Folder](), smart = [Smart](), tags = [String]()
   var counts = [Scope: Int]()
   var syncing = false
+  private var combined: Scope?
+  private var accessRevision: UInt64 = 0
   func update(_ w: Workspace) {
     self.w = w
     syncing = true
     defer { syncing = false }
-    let db = w.db
-    let index = w.store.listings
-    let rebuild = folders != db.folders || smart != db.smart || tags != index.tags
+    let db = w.visibleLibrary
+    let index = w.listings
+    let filter = (w.scope?.selectedTags.count ?? 0) > 1 ? w.scope : nil
+    let rebuild = combined != filter ||
+      accessRevision != w.locks.revision || folders != db.folders || smart != db.smart
+      || tags != index.tags
     if rebuild {
+      accessRevision = w.locks.revision
       folders = db.folders
       smart = db.smart
       tags = index.tags
+      combined = filter
+      counts.removeAll()
       let groups = Dictionary(grouping: folders, by: { $0.parent })
       func children(_ parent: UUID?) -> [Node] {
-        (groups[parent] ?? []).map { Node(.folder($0.id), $0.name, "folder", children($0.id)) }
+        (groups[parent] ?? []).map { folder in
+          let icon =
+            w.locks.contains(folder.id)
+            ? (w.closed(folder.id) ? "lock.fill" : "lock.open") : "folder"
+          return Node(.folder(folder.id), folder.name, icon, children(folder.id))
+        }
       }
       roots =
         [
@@ -59,7 +76,12 @@ import AppKit
       roots += smart.map { Node(.smart($0.id), $0.name, "folder.badge.gearshape") }
       roots.append(Node(.trash, "최근 삭제된 항목", "trash"))
       if !tags.isEmpty {
-        roots += [Node(nil, "태그", "")] + tags.map { Node(.tag($0), $0, "number") }
+        roots.append(Node(nil, "태그", ""))
+        if let filter {
+          let title = filter.matchesAny ? "하나 이상 포함" : "모두 포함"
+          roots.append(Node(filter, title, "line.3.horizontal.decrease.circle"))
+        }
+        roots += tags.map { Node(.tag($0), $0, filter?.selectedTags.contains($0) == true ? "checkmark.circle.fill" : "number") }
       }
       reloadData()
     }
@@ -74,16 +96,23 @@ import AppKit
           expandItem(node)
         }
       }
-      if !rebuild && counts[scope] != index.count(scope) {
+      let total = documentCount(scope, w)
+      if !rebuild && counts[scope] != total {
         reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: [0])
       }
-      counts[scope] = index.count(scope)
+      counts[scope] = total
       if scope == w.scope && selectedRow != i {
         selectRowIndexes([i], byExtendingSelection: false)
         scrollRowToVisible(i)
       }
     }
   }
+  // Only the folder's direct, live count is public. Keep every other scope filtered.
+  private func documentCount(_ scope: Scope, _ w: Workspace) -> Int {
+    if case .folder = scope { return w.store.listings.count(scope) }
+    return w.listings.count(scope)
+  }
+
   func outlineView(_ v: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
     ((item as? Node)?.children ?? roots).count
   }
@@ -101,19 +130,43 @@ import AppKit
   }
   func outlineView(_ v: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
     guard let n = item as? Node else { return nil }
-    let label = NSTextField(labelWithString: n.name)
-    label.lineBreakMode = .byTruncatingTail
-    label.toolTip = n.name
-    guard let scope = n.scope, let w else { return label }
-    let icon = NSImageView(
-      image: NSImage(systemSymbolName: n.icon, accessibilityDescription: nil) ?? NSImage())
-    icon.contentTintColor = .systemYellow
-    let count = NSTextField(labelWithString: String(w.store.listings.count(scope)))
-    count.textColor = .secondaryLabelColor
-    count.font = .systemFont(ofSize: 12)
-    label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    return NSStackView(views: [icon, label, count])
+    guard let scope = n.scope, let w else {
+      let label = NSTextField(labelWithString: n.name)
+      label.lineBreakMode = .byTruncatingTail
+      label.toolTip = n.name
+      return label
+    }
+    let cell = SidebarCell(n, count: documentCount(scope, w))
+    if case .tag = scope { cell.toolTip = "⌘ 클릭으로 여러 태그 선택" }
+    return cell
+  }
+
+  // Limit the indentation before deep descendants push the count offscreen.
+  private func indentOverflow(_ row: Int) -> CGFloat {
+    guard row >= 0 && row < numberOfRows else { return 0 }
+    let depth = CGFloat(max(0, level(forRow: row)))
+    return max(0, depth * indentationPerLevel - max(0, bounds.width - 139))
+  }
+
+  override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+    var frame = super.frameOfCell(atColumn: column, row: row)
+    let overflow = indentOverflow(row)
+    if overflow > 0 {
+      frame.origin.x -= overflow
+      frame.size.width += overflow
+    }
+    return frame
+  }
+
+  // Center the native disclosure glyph in our taller source-list rows.
+  override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+    var frame = super.frameOfOutlineCell(atRow: row)
+    guard !frame.isEmpty else { return frame }
+    frame.origin.x -= indentOverflow(row)
+    let height = min(frame.height, 18)
+    frame.origin.y = frame.midY - height / 2
+    frame.size.height = height
+    return frame
   }
   func outlineViewSelectionDidChange(_ n: Notification) {
     if !syncing, let scope = (item(atRow: selectedRow) as? Node)?.scope {
@@ -138,7 +191,9 @@ import AppKit
     _ v: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
     proposedChildIndex index: Int
   ) -> NSDragOperation {
-    guard info.draggingSource is NotesTable, case .folder = (item as? Node)?.scope else {
+    guard info.draggingSource is NotesTable, case .folder(let id) = (item as? Node)?.scope,
+      w?.closed(id) == false
+    else {
       return []
     }
     setDropItem(item, dropChildIndex: NSOutlineViewDropOnItemIndex)
@@ -154,18 +209,52 @@ import AppKit
     guard ids.count == items.count else { return false }
     return w.applySelection(ids, to: dest)
   }
+  private func filterOptions(_ menu: NSMenu, _ w: Workspace, _ tags: Set<String>, _ any: Bool) {
+    for option in [false, true] {
+      menu.command(option ? "하나 이상 포함" : "모두 포함") {
+        w.selectTags(tags, any: option)
+      }.state = any == option ? .on : .off
+    }
+    menu.command("스마트 폴더로 저장…") {
+      w.folderDialog(smart: true, initialTags: tags, matchAny: any)
+    }
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.command), let w,
+      case .tag(let tag) = (item(atRow: row(at: convert(event.locationInWindow, from: nil))) as? Node)?.scope {
+      w.selectTags((w.scope?.selectedTags ?? []).symmetricDifference([tag]), any: w.scope?.matchesAny == true)
+      return
+    }
+    super.mouseDown(with: event)
+  }
+
   override func menu(for event: NSEvent) -> NSMenu? {
     guard let w else { return nil }
     let menu = NSMenu()
     switch (item(atRow: row(at: convert(event.locationInWindow, from: nil))) as? Node)?.scope {
     case .folder(let id):
       guard let f = folders.first(where: { $0.id == id }) else { return nil }
+      if w.locks.contains(id) {
+        if w.closed(id) {
+          menu.command("폴더 열기…") { w.sidebarSelection.wrappedValue = .folder(id) }
+        } else {
+          menu.command("지금 잠그기") { w.closeFolders() }
+        }
+        menu.command("폴더 잠금 해제…") { w.removeLock(f) }
+        menu.command("공용 비밀번호 변경…") { w.changeFolderPassword() }
+        if w.closed(id) { return menu }
+      } else {
+        menu.command(w.locks.configured ? "폴더 잠그기" : "폴더 잠그기…") { w.lockFolder(f) }
+      }
+      menu.addItem(.separator())
+      menu.command("기본 태그 편집…") { w.editTags(.folder(id)) }
       menu.command("새로운 하위 폴더…") { w.folderDialog(parent: id) }
       menu.command("이름 변경…") { w.folderDialog(folder: f) }
-      if id != folders.first?.id {
+      if id != folders.first?.id && !w.locks.contains(id) {
         let move = menu.branch("폴더 이동")
         move.command("최상위") { w.store.db.reparent(id, to: nil) }
-        for dest in w.db.descendantsList()
+        for dest in w.destinations
         where dest.id != id && !w.db.ancestors(dest.id).contains(f) {
           move.command(w.db.path(dest)) {
             w.store.db.reparent(id, to: dest.id)
@@ -179,6 +268,18 @@ import AppKit
           }
         }
       }
+    case .tag(let tag):
+      let selection = w.scope?.selectedTags ?? []
+      let any = w.scope?.matchesAny == true
+      let next = selection.symmetricDifference([tag])
+      menu.command(selection.contains(tag) ? "필터에서 제거" : "태그 필터에 추가") {
+        w.selectTags(next, any: any)
+      }
+      if selection.count > 1 { filterOptions(menu, w, selection, any) }
+      menu.addItem(.separator())
+    case .tags(let selection, let any):
+      filterOptions(menu, w, selection, any)
+      menu.addItem(.separator())
     case .smart(let id):
       menu.command("조건 편집…") { w.folderDialog(smart: true, rule: w.db.smart.first { $0.id == id }) }
       menu.command("스마트 폴더 삭제…") {
@@ -192,6 +293,46 @@ import AppKit
     menu.command("새로운 폴더…") { w.perform(.folder) }
     menu.command("새로운 스마트 폴더…") { w.perform(.smart) }
     return menu
+  }
+}
+
+@MainActor final class SidebarCell: NSTableCellView {
+  let count = NSTextField(labelWithString: "")
+  init(_ node: Sidebar.Node, count value: Int) {
+    super.init(frame: .zero)
+    let icon = NSImageView()
+    icon.image = NSImage(systemSymbolName: node.icon, accessibilityDescription: nil)
+    icon.contentTintColor = .controlAccentColor
+    icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+    let label = NSTextField(labelWithString: node.name)
+    label.font = .systemFont(ofSize: 13)
+    label.lineBreakMode = .byTruncatingTail
+    label.maximumNumberOfLines = 1
+    label.toolTip = node.name
+    count.stringValue = String(value)
+    count.setAccessibilityLabel("메모 \(value)개")
+    count.alignment = .center
+    count.maximumNumberOfLines = 1
+    count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    count.textColor = .secondaryLabelColor
+    for v in [icon, label, count] { addSubview(v) }
+    imageView = icon
+    textField = label
+    if node.icon == "lock.fill" { label.setAccessibilityLabel(node.name + " 잠김") }
+  }
+  required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    // Center the digits inside a padded field. A tight, right-aligned source-list
+    // label clips the trailing ink of 0, 3 and 8 on macOS 26.
+    let right = bounds.width - 2
+    let countWidth = ceil(count.intrinsicContentSize.width) + 10
+    count.frame = NSRect(x: right - countWidth, y: bounds.midY - 8, width: countWidth, height: 16)
+    imageView?.frame = NSRect(x: 3, y: bounds.midY - 9, width: 18, height: 18)
+    textField?.frame = NSRect(
+      x: 26, y: bounds.midY - 8,
+      width: max(0, right - 26 - countWidth - 1), height: 16)
   }
 }
 
@@ -210,34 +351,58 @@ final class GalleryView: NSCollectionView, NSCollectionViewDataSource {
   private let selectionDelegate = Selection()
   final class Card: NSCollectionViewItem {
     override func loadView() {
-      view = NSView()
+      view = GalleryBackground()
       view.wantsLayer = true
       view.layer?.cornerRadius = 10
       let label = NSTextField(wrappingLabelWithString: "")
-      label.maximumNumberOfLines = 6
-      view.fill(label, inset: 10)
+      label.maximumNumberOfLines = 5
+      label.lineBreakMode = .byTruncatingTail
+      view.fill(label, inset: 12)
       textField = label
       paint()
     }
     override var isSelected: Bool { didSet { paint() } }
     func paint() {
-      view.layer?.backgroundColor =
-        (isSelected ? NSColor.systemYellow.withAlphaComponent(0.3) : NSColor.quaternaryLabelColor)
-        .cgColor
+      (view as? GalleryBackground)?.selected = isSelected
+    }
+  }
+  final class GalleryBackground: NSView {
+    var selected = false { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+      let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
+      (selected
+        ? NSColor.controlAccentColor.withAlphaComponent(0.12)
+        : NSColor.labelColor.withAlphaComponent(0.035)).setFill()
+      card.fill()
+      (selected ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+      card.lineWidth = selected ? 1.5 : 0.5
+      card.stroke()
     }
   }
   lazy var scroll: NSScrollView = {
     let scroll = NSScrollView()
-    let flow = NSCollectionViewFlowLayout()
-    flow.itemSize = NSSize(width: 180, height: 130)
-    flow.sectionInset = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-    collectionViewLayout = flow
+    collectionViewLayout = NSCollectionViewCompositionalLayout { _, environment in
+      let columns = environment.container.effectiveContentSize.width >= 394 ? 2 : 1
+      let size = NSCollectionLayoutSize(
+        widthDimension: .fractionalWidth(1), heightDimension: .absolute(126))
+      let item = NSCollectionLayoutItem(layoutSize: size)
+      let group = NSCollectionLayoutGroup.horizontal(
+        layoutSize: size, subitem: item, count: columns)
+      group.interItemSpacing = .fixed(10)
+      let section = NSCollectionLayoutSection(group: group)
+      section.interGroupSpacing = 10
+      section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+      return section
+    }
     register(Card.self, forItemWithIdentifier: .init("card"))
     delegate = selectionDelegate
     dataSource = self
+    setAccessibilityLabel("메모 갤러리")
+    scroll.autohidesScrollers = true
     isSelectable = true
     scroll.documentView = self
     scroll.hasVerticalScroller = true
+    scroll.useSmallScrollers()
     return scroll
   }()
   var notes = [Note]()
@@ -271,21 +436,25 @@ final class GalleryView: NSCollectionView, NSCollectionViewDataSource {
   {
     let card = makeItem(withIdentifier: .init("card"), for: path)
     let n = notes[path.item]
-    let title = (n.pinned ? "📌 " : "") + (w?.group(n) ?? "") + " · " + n.status.title
-    let text = NSMutableAttributedString(
-      string: title + "\n",
-      attributes: [
-        .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
-      ])
-    for (i, line) in (w?.store.listings.lines(for: n) ?? []).enumerated() {
+    let lines = w?.listings.lines(for: n) ?? []
+    let text = NSMutableAttributedString()
+    func append(_ string: String, _ font: NSFont, _ color: NSColor, _ spacing: CGFloat) {
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.paragraphSpacing = spacing
+      paragraph.lineSpacing = 2
       text.append(
         NSAttributedString(
-          string: line + "\n",
+          string: string,
           attributes: [
-            .font: NSFont.systemFont(
-              ofSize: i == 0 ? 14 : 12, weight: i == 0 ? .semibold : .regular)
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
           ]))
     }
+    let metadata = (w?.group(n) ?? "") + " · " + (n.deleted == nil ? n.status.title : "최근 삭제됨")
+    append(metadata + "\n", .systemFont(ofSize: 11, weight: .medium), .secondaryLabelColor, 5)
+    append(
+      (lines.first ?? "새로운 메모") + "\n", .systemFont(ofSize: 14, weight: .semibold), .labelColor, 3)
+    append(
+      lines.dropFirst().joined(separator: " "), .systemFont(ofSize: 12), .secondaryLabelColor, 0)
     card.textField?.attributedStringValue = text
     return card
   }

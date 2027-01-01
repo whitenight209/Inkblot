@@ -664,6 +664,7 @@ private final class EditorScroll: NSScrollView {
   func makeScroll() -> NSScrollView {
     let scroll = EditorScroll()
     scroll.hasVerticalScroller = true
+    scroll.useSmallScrollers()
     scroll.autohidesScrollers = true
     let v = RichView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
     v.isVerticallyResizable = true

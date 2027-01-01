@@ -7,6 +7,10 @@ mod document;
 mod model;
 mod store;
 mod sync;
+#[cfg(feature = "syntax")]
+mod syntax;
+mod tags;
+mod tasks;
 mod transport;
 mod tree;
 

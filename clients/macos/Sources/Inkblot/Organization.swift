@@ -43,8 +43,10 @@ extension Smart {
 }
 extension Note {
   var searchable: String {
-    if attachments.isEmpty { return document.plain }
-    return ([document.plain] + attachments.flatMap { [$0.name, $0.recognized ?? ""] }).joined(separator: "\n")
+    var text = document.plain
+    for tag in assignedTags ?? [] { text += "\n#" + tag }
+    for file in attachments { text += "\n" + file.name + "\n" + (file.recognized ?? "") }
+    return text
   }
 }
 extension Library {

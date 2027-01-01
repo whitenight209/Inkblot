@@ -5,6 +5,7 @@ struct Folder: Codable, Identifiable, Hashable {
   var id = UUID()
   var name: String
   var parent: UUID?
+  var defaultTags: [String]?
 }
 struct Attachment: Codable, Identifiable, Hashable {
   var id = UUID()
@@ -62,9 +63,10 @@ struct Note: Codable, Identifiable, Hashable {
   }
   var title: String { lines.first ?? "새로운 메모" }
   var snippet: String { lines.dropFirst().joined(separator: " ") }
+  var assignedTags: [String]?
   var tags: Set<String> {
     // Skip ordinary words without allocating an array of every token.
-    var tags = Set<String>()
+    var tags = Set(assignedTags ?? [])
     let body = document.plain
     var bytes = body.utf8[...]
     while let offset = bytes.firstIndex(of: 0x23) {
@@ -83,10 +85,26 @@ struct Note: Codable, Identifiable, Hashable {
 }
 enum Scope: Hashable {
   case all
+  case trash
   case smart(UUID)
   case folder(UUID)
   case tag(String)
-  case trash
+  case tags(Set<String>, any: Bool)
+
+  var selectedTags: Set<String> {
+    switch self {
+    case .tag(let tag): [tag]
+    case .tags(let tags, _): tags
+    default: []
+    }
+  }
+  var matchesAny: Bool {
+    if case .tags(_, let any) = self { return any }
+    return false
+  }
+  func matchesTags(_ available: Set<String>) -> Bool {
+    matchesAny ? !selectedTags.isDisjoint(with: available) : selectedTags.isSubset(of: available)
+  }
 }
 struct Smart: Equatable, Codable, Identifiable {
   var id = UUID()
@@ -100,6 +118,13 @@ struct Library: Codable, Equatable {
   var version = 2
   var folders = [Folder(name: "메모")]
   var notes = [Note]()
+  func newNote(in folder: UUID, body: String = "", extra: [String] = []) throws -> Note {
+    let tree = folders.map {
+      TagFolder(id: $0.id.uuidString, parent: $0.parent?.uuidString, defaults: $0.defaultTags ?? [])
+    }
+    let raw = try createTaggedNote(folder: folder.uuidString, body: body, folders: tree, extra: extra)
+    return try JSONDecoder().decode(Note.self, from: Data(raw.utf8))
+  }
   func matches(_ scope: Scope, query: String = "", alphabetical: Bool = false) -> [Note] {
     let words = query.split(whereSeparator: \.isWhitespace)
     let filtered = notes.filter { note in
@@ -112,7 +137,7 @@ struct Library: Codable, Equatable {
       case .smart(let id):
         return smart.first(where: { $0.id == id })?.matches(note) ?? false
       case .folder(let id): return note.folder == id
-      case .tag(let tag): return note.tags.contains(tag)
+      case .tag, .tags: return scope.matchesTags(note.tags)
       default: return true
       }
     }
@@ -264,7 +289,7 @@ struct Library: Codable, Equatable {
     guard ready, let i = db.notes.firstIndex(where: { $0.id == parent }), db.notes[i].canEdit,
       db.notes[i].body.utf8.elementsEqual(plan.original.utf8)
     else { throw PageFailure.stale }
-    let child = Note(folder: db.notes[i].folder, body: "# " + name + "\n")
+    let child = try db.newNote(in: db.notes[i].folder, body: "# " + name + "\n")
     let link = Embed(kind: .page, title: name, address: child.id.uuidString)
     guard let body = plan.project(link),
       Block.parse(body).contains(where: { $0.kind == .embed && $0.source == link.source })

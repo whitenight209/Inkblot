@@ -123,6 +123,7 @@ final class Preview: NSScrollView {
   override init(frame: NSRect) {
     super.init(frame: frame)
     hasVerticalScroller = true
+    useSmallScrollers()
     autohidesScrollers = true
     documentView = page
     let indicator = OpeningIndicator(frame: bounds, preview: true)
