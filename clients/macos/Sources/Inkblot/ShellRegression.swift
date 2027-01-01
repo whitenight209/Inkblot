@@ -25,6 +25,18 @@
       await pause()
       if CommandLine.arguments.contains("--links-only") { await smartLinkRegression(reopened: false); return }
       if CommandLine.arguments.contains("--code-lines-only") { await codeLineRegression(); return }
+      if CommandLine.arguments.contains("--smart-only") {
+        let before = db.folders
+        let count = db.smart.count
+        Self.testName = "고정한 메모"
+        check(Action.file.filter { $0.rawValue.contains("폴더") } == [.smart], "one smart command")
+        perform(.smart)
+        await pause()
+        check(!Self.failed && db.folders == before && db.smart.count == count + 1, "no physical folder created")
+        check(db.smart.last?.name == Self.testName && db.smart.last?.conditions == [.pinned], "saved criterion")
+        check(scope == db.smart.last.map { .smart($0.id) }, "select saved smart folder")
+        return
+      }
       let detail = shell.detail
       if CommandLine.arguments.contains("--tags-only") {
         let root = Folder(name: "업무", defaultTags: ["부서", "공통"])

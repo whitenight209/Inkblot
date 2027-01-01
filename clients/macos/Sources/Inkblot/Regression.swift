@@ -35,7 +35,7 @@
       }
       RunLoop.main.add(timer, forMode: .modalPanel)
     }
-    @MainActor static var testName = "테스트 폴더"
+    @MainActor static var testName = "고정한 메모"
     @MainActor static var failed = false
     @MainActor func regression() async {
       guard isRegression else { return }
@@ -170,10 +170,10 @@
       let restored = width()
       print("restored", restored, "text container", controller.view?.textContainer?.size.width ?? 0)
       if abs(initial - restored) > 3 || restored < 185 { Self.failed = true }
-      NSLog("folder")
-      folderDialog()
+      NSLog("legacy folder")
+      let folder = Folder(name: "테스트 폴더")
+      store.db.folders.append(folder)
       await wait()
-      guard let folder = db.folders.first(where: { $0.name == "테스트 폴더" }) else { exit(7) }
       NSLog("move")
       move(note.id, to: folder.id)
       await wait()
@@ -182,16 +182,13 @@
         copy.body == note.body, copy.pinned == note.pinned
       else { exit(8) }
       print("Folder creation, move, reload OK")
-      Self.testName = "하위 폴더"
-      folderDialog(parent: folder.id)
+      let child = Folder(name: "하위 폴더", parent: folder.id)
+      store.db.folders.append(child)
       await wait()
-      guard let child = db.folders.first(where: { $0.name == Self.testName }),
-        child.parent == folder.id
-      else { exit(9) }
       move(note.id, to: child.id)
       await wait()
       Self.testName = "고정 모음"
-      folderDialog(smart: true)
+      perform(.smart)
       await wait()
       guard let rule = db.smart.first(where: { $0.name == Self.testName }),
         rule.conditions == [.pinned], results.contains(where: { $0.id == note.id })

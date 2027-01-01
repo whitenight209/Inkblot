@@ -129,11 +129,23 @@ class Notebook(app: Application) : AndroidViewModel(app) {
         save(300)
     }
 
-    fun addFolder(name: String) {
-        val item = folder(name)
-        replace(db.deepCopy().apply { getAsJsonArray("folders").add(item) })
-        scope = item.id
+    internal fun saveSmart(rule: SmartFolder, editing: Boolean) {
+        val index = db.smartFolders.indexOfFirst { it.id == rule.id }
+        if (!rule.valid || editing != (index >= 0) ||
+            (db.folders + db.smartFolders).any { it.id != rule.id && it.text("name") == rule.name.trim() }) return
+        val next = db.deepCopy()
+        val rules = next.getAsJsonArray("smart")
+        if (editing) rules.set(index, rule.json()) else rules.add(rule.json())
+        replace(next)
+        scope = rule.id
         query = ""
+    }
+
+    internal fun removeSmart(id: String) {
+        val index = db.smartFolders.indexOfFirst { it.id == id }
+        if (index < 0) return
+        replace(db.deepCopy().apply { getAsJsonArray("smart").remove(index) })
+        if (scope == id) { scope = ""; query = "" }
     }
 
     suspend fun search(text: String): Set<String> = withContext(Dispatchers.IO) {
@@ -142,6 +154,7 @@ class Notebook(app: Application) : AndroidViewModel(app) {
     }
 
     fun create(body: String = "") {
+        if (db.smartFolders.any { it.id == scope }) scope = ""
         val item = note(scope.takeIf { id -> db.folders.any { it.id == id } } ?: db.folders.first().id, body)
         replace(db.deepCopy().apply { getAsJsonArray("notes").add(item) })
         selected = item.id
@@ -234,7 +247,7 @@ class Notebook(app: Application) : AndroidViewModel(app) {
                 if (remote !== prior || merged != remote?.library) {
                     db = merged
                     base = remote
-                    if (scope != "trash" && db.folders.none { it.id == scope }) scope = ""
+                    if (scope != "trash" && (db.folders + db.smartFolders).none { it.id == scope }) scope = ""
                     persist()
                     if (merged != remote?.library) {
                         val sent = withContext(Dispatchers.IO) { client.push(merged, remote) }

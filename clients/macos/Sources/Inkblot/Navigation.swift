@@ -216,7 +216,7 @@ import AppKit
       }.state = any == option ? .on : .off
     }
     menu.command("스마트 폴더로 저장…") {
-      w.folderDialog(smart: true, initialTags: tags, matchAny: any)
+      w.folderDialog(initialTags: tags, matchAny: any)
     }
   }
 
@@ -249,7 +249,6 @@ import AppKit
       }
       menu.addItem(.separator())
       menu.command("기본 태그 편집…") { w.editTags(.folder(id)) }
-      menu.command("새로운 하위 폴더…") { w.folderDialog(parent: id) }
       menu.command("이름 변경…") { w.folderDialog(folder: f) }
       if id != folders.first?.id && !w.locks.contains(id) {
         let move = menu.branch("폴더 이동")
@@ -281,7 +280,7 @@ import AppKit
       filterOptions(menu, w, selection, any)
       menu.addItem(.separator())
     case .smart(let id):
-      menu.command("조건 편집…") { w.folderDialog(smart: true, rule: w.db.smart.first { $0.id == id }) }
+      menu.command("조건 편집…") { w.folderDialog(rule: w.db.smart.first { $0.id == id }) }
       menu.command("스마트 폴더 삭제…") {
         if w.confirm("스마트 폴더를 삭제하겠습니까?", "메모는 유지됩니다.") {
           w.store.db.smart.removeAll { $0.id == id }
@@ -290,7 +289,6 @@ import AppKit
       }
     default: break
     }
-    menu.command("새로운 폴더…") { w.perform(.folder) }
     menu.command("새로운 스마트 폴더…") { w.perform(.smart) }
     return menu
   }

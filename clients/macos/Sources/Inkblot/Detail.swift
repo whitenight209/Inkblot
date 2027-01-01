@@ -115,11 +115,13 @@ extension Workspace {
     return a.runModal() == .alertFirstButtonReturn
   }
   func folderDialog(
-    folder: Folder? = nil, smart: Bool = false, rule: Smart? = nil, parent: UUID? = nil,
+    folder: Folder? = nil, rule: Smart? = nil,
     initialTags: Set<String> = [], matchAny: Bool = false
   ) {
     let a = NSAlert()
-    a.messageText = smart ? "스마트 폴더" : folder == nil ? "새로운 폴더" : "이름 변경"
+    let smart = folder == nil
+    a.messageText = smart ? (rule == nil ? "새로운 스마트 폴더" : "스마트 폴더 편집") : "이름 변경"
+    if smart { a.informativeText = "검색어나 #태그를 입력하거나 아래 조건을 하나 이상 선택하세요." }
     let name = NSTextField(string: folder?.name ?? rule?.name ?? "")
     name.placeholderString = "이름"
     let filter = NSTextField(string: rule?.query ?? initialTags.sorted().map { "#" + $0 }.joined(separator: " "))
@@ -178,20 +180,14 @@ extension Workspace {
       let f = Smart(
         id: rule?.id ?? UUID(), name: title, query: terms, conditions: selected,
         any: logic.indexOfSelectedItem == 1)
-      store.db.smart.removeAll { $0.id == f.id }
-      store.db.smart.append(f)
+      if let i = db.smart.firstIndex(where: { $0.id == f.id }) {
+        store.db.smart[i] = f
+      } else {
+        store.db.smart.append(f)
+      }
       scope = .smart(f.id)
     } else if let folder, let i = db.folders.firstIndex(of: folder) {
       store.db.folders[i].name = title
-    } else {
-      let raw = createFolder(name: title, parent: parent?.uuidString)
-      guard let f = try? JSONDecoder().decode(Folder.self, from: Data(raw.utf8)) else {
-        message = "폴더 생성 실패"
-        return
-      }
-      if let parent { collapsed.remove(parent) }
-      store.db.folders.append(f)
-      scope = .folder(f.id)
     }
     query = ""
     selectFirst()
@@ -199,8 +195,7 @@ extension Workspace {
   func perform(_ action: Action) {
     switch action {
     case .new: create()
-    case .folder: folderDialog()
-    case .smart: folderDialog(smart: true)
+    case .smart: folderDialog()
     case .duplicate: if let current, current.deleted == nil { duplicate(current) }
     case .pin:
       if let current, current.deleted == nil { organize(current.id, .pin) }

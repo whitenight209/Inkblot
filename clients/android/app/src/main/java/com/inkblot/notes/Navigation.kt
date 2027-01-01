@@ -41,7 +41,8 @@ fun ActionIcon(icon: ImageVector, label: String, click: () -> Unit) {
 fun Workspace(book: Notebook) {
     var folders by rememberSaveable { mutableStateOf(true) }
     var settings by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
+    var dialogRule by remember { mutableStateOf<SmartFolder?>(null) }
+    var editingRule by remember { mutableStateOf(false) }
     val current = book.db.notes.find { it.id == book.selected }
     val scroll = rememberLazyListState()
     if (settings) {
@@ -53,6 +54,14 @@ fun Workspace(book: Notebook) {
         val showFolders = wide || (folders && current == null)
         val showList = wide || (!folders && current == null)
         BackHandler(!wide && current == null && !folders) { folders = true }
+        val db = book.db
+        val today = LocalDate.now()
+        val membership by produceState<Map<String, Set<String>>>(emptyMap(), db, today, showFolders, showList, book.scope) {
+            if (showFolders || (showList && db.smartFolders.any { it.id == book.scope })) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { db.smartMembership(today) }
+            }
+        }
+        val active = book.db.smartFolders.firstOrNull { it.id == book.scope }
         Row(Modifier.fillMaxSize()) {
             if (showFolders) {
                 Column(if (wide) Modifier.fillMaxHeight().width(220.dp) else Modifier.fillMaxSize()) {
@@ -64,14 +73,17 @@ fun Workspace(book: Notebook) {
                             ActionIcon(Icons.Outlined.Refresh, "지금 동기화") { book.sync() }
                     }
                     Heading("폴더")
-                    FolderList(book, wide) {
+                    FolderList(book, wide, membership) {
                         book.selected = null
                         book.scope = it
                         book.query = ""
                         folders = false
                         book.sync()
                     }
-                    Bar(book.status, Icons.Outlined.CreateNewFolder, "새 폴더") { adding = true }
+                    Bar(book.status, Icons.Outlined.CreateNewFolder, "새 스마트 폴더") {
+                        editingRule = false
+                        dialogRule = SmartFolder(uuid(), "", "", emptyList(), false)
+                    }
                 }
                 if (wide) VerticalDivider()
             }
@@ -91,10 +103,11 @@ fun Workspace(book: Notebook) {
                         value = emptySet()
                         value = book.search(book.query)
                     }
-                    val rows = remember(book.db, book.scope, book.query, indexed) {
+                    val rows = remember(book.db, book.scope, book.query, indexed, membership) {
                         book.db.notes.filter {
                             it.deleted == (book.scope == "trash") &&
-                                (book.scope in listOf("", "trash") || it.text("folder") == book.scope) &&
+                                (book.scope in listOf("", "trash") || it.text("folder") == book.scope ||
+                                    (active != null && it.id in membership[book.scope].orEmpty())) &&
                                 (it.id in indexed || it.plain.contains(book.query.trim(), true))
                         }.sortedByDescending { stamp(it) }
                     }
@@ -118,6 +131,10 @@ fun Workspace(book: Notebook) {
                                 Text("폴더", fontSize = 17.sp)
                             }
                             Spacer(Modifier.weight(1f))
+                            if (active != null) ActionIcon(Icons.Outlined.Tune, "스마트 폴더 편집") {
+                                editingRule = true
+                                dialogRule = SmartFolder(active)
+                            }
                             TextButton({ start(emptySet()) }, enabled = rows.isNotEmpty()) { Text("선택") }
                             if (book.enabled && !book.busy && current == null)
                                 ActionIcon(Icons.Outlined.Refresh, "지금 동기화") { book.sync() }
@@ -127,7 +144,7 @@ fun Workspace(book: Notebook) {
                     Heading(when (book.scope) {
                         "" -> "모든 메모"
                         "trash" -> "최근 삭제된 항목"
-                        else -> book.db.folders.find { it.id == book.scope }?.text("name") ?: "메모"
+                        else -> active?.text("name") ?: book.db.folders.find { it.id == book.scope }?.text("name") ?: "메모"
                     })
                     if (!selecting) Search(book)
                     if (dialog == "move") {
@@ -211,20 +228,18 @@ fun Workspace(book: Notebook) {
             }
         }
     }
-    if (adding) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { adding = false }, title = { Text("새 폴더") },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("이름") }) },
-            confirmButton = {
-                TextButton({
-                    book.selected = null
-                    book.addFolder(name.trim())
-                    folders = false
-                    adding = false
-                }, enabled = name.isNotBlank() && book.db.folders.none { it.text("name") == name.trim() }) {
-                    Text("만들기")
-                }
-            }, dismissButton = { TextButton({ adding = false }) { Text("취소") } })
+    dialogRule?.let { rule ->
+        SmartFolderDialog(book.db, rule, editingRule, dismiss = { dialogRule = null },
+            save = {
+                if (book.selected != null) book.closeNote()
+                book.saveSmart(it, editingRule)
+                folders = false
+                dialogRule = null
+            }, remove = {
+                book.removeSmart(rule.id)
+                dialogRule = null
+                folders = true
+            })
     }
 }
 
@@ -263,7 +278,7 @@ private fun Bar(text: String, icon: ImageVector?, label: String, click: () -> Un
 }
 
 @Composable
-private fun ColumnScope.FolderList(book: Notebook, wide: Boolean, open: (String) -> Unit) {
+private fun ColumnScope.FolderList(book: Notebook, wide: Boolean, membership: Map<String, Set<String>>, open: (String) -> Unit) {
     val groups = book.db.folders.groupBy { it.text("parent") }
     val counts = book.db.notes.filterNot { it.deleted }.groupingBy { it.text("folder") }.eachCount()
     val rows = buildList {
@@ -293,6 +308,9 @@ private fun ColumnScope.FolderList(book: Notebook, wide: Boolean, open: (String)
                 entry("", "모든 메모", Icons.Outlined.FolderCopy, counts.values.sum())
                 rows.forEach { (f, depth) ->
                     entry(f.id, f.text("name"), Icons.Outlined.Folder, counts[f.id] ?: 0, depth)
+                }
+                book.db.smartFolders.forEach { rule ->
+                    entry(rule.id, rule.text("name"), Icons.Outlined.FolderSpecial, membership[rule.id]?.size ?: 0)
                 }
                 entry("trash", "최근 삭제된 항목", Icons.Outlined.Delete, book.db.notes.count { it.deleted })
             }

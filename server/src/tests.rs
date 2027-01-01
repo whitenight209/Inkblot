@@ -99,3 +99,78 @@ async fn migration_and_delta() {
     let (_, data) = call(&s, "GET", delta, &t, "", 200).await;
     assert_eq!(data, delete);
 }
+
+#[tokio::test]
+async fn only_smart_folders_can_be_added() {
+    use serde_json::{json, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path().into(), TOKEN.into()).unwrap();
+    let mut initial: Value = serde_json::from_str(DB).unwrap();
+    let other = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC";
+    let mut plain = initial.clone();
+    plain["folders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":other,"name":"일반"}));
+    call(&s, "PUT", LIB, "*", &plain.to_string(), 422).await;
+    let (tag, _) = call(&s, "PUT", LIB, "*", DB, 204).await;
+    for parent in [Value::Null, json!(ID)] {
+        plain["folders"][1]["parent"] = parent;
+        call(&s, "PUT", LIB, &tag, &plain.to_string(), 422).await;
+        let patch = inkcore::make_delta(plain.to_string(), DB.into()).unwrap();
+        call(&s, "PUT", "/v2/delta", &tag, &patch, 422).await;
+    }
+    initial["folders"][0]["id"] = json!(other);
+    call(&s, "PUT", LIB, &tag, &initial.to_string(), 422).await;
+    initial["folders"][0]["id"] = json!(ID);
+    for conditions in [
+        json!([]),
+        json!(["unknown"]),
+        json!([""]),
+        json!("표"),
+        json!([{}]),
+    ] {
+        initial["smart"] =
+            json!([{"id":other,"name":"스마트","query":"  ","conditions":conditions}]);
+        call(&s, "PUT", LIB, &tag, &initial.to_string(), 422).await;
+    }
+    call(&s, "GET", LIB, &tag, "", 304).await;
+    initial["smart"] =
+        json!([{"id":other,"name":"스마트","query":"","conditions":["표"],"any":true}]);
+    let (next, _) = call(&s, "PUT", LIB, &tag, &initial.to_string(), 204).await;
+    let mut edited = initial.clone();
+    edited["smart"][0] = json!({"id":other,"name":"업무","query":"#업무"});
+    let patch = inkcore::make_delta(edited.to_string(), initial.to_string()).unwrap();
+    call(&s, "PUT", "/v2/delta", &next, &patch, 204).await;
+    drop(s);
+    let reopened = app(dir.path().into(), TOKEN.into()).unwrap();
+    let (_, body) = call(&reopened, "GET", LIB, "", "", 200).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), edited);
+}
+
+#[tokio::test]
+async fn legacy_folders_keep_membership_without_allowing_recreation() {
+    use serde_json::{json, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let mut old: Value = serde_json::from_str(DB).unwrap();
+    old["smart"] =
+        json!([{"id":"CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC", "name":"기존 검색", "query":""}]);
+    let id = "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD";
+    old["folders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":id,"name":"이전","parent":ID}));
+    old["notes"] = json!([{"id":"BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB","folder":id,"pinned":false,
+        "created":0,"updated":1,"attachments":[],"document":{"type":"doc","content":[{"type":"paragraph"}]}}]);
+    fs::write(dir.path().join("Library-v2.json"), old.to_string()).unwrap();
+    let s = app(dir.path().into(), TOKEN.into()).unwrap();
+    let (tag, _) = call(&s, "GET", LIB, "", "", 200).await;
+    old["folders"][1]["name"] = json!("이름 변경");
+    let (next, _) = call(&s, "PUT", LIB, &tag, &old.to_string(), 204).await;
+    let mut moved = old.clone();
+    moved["folders"].as_array_mut().unwrap().pop();
+    moved["notes"][0]["folder"] = json!(ID);
+    let (last, _) = call(&s, "PUT", LIB, &next, &moved.to_string(), 204).await;
+    call(&s, "PUT", LIB, &last, &old.to_string(), 422).await;
+    call(&s, "GET", LIB, &last, "", 304).await;
+}

@@ -79,7 +79,6 @@ let actionName = Notification.Name("InkblotAction")
 func post(_ object: Any) { NotificationCenter.default.post(name: actionName, object: object) }
 enum Action: String {
   case new = "새로운 메모"
-  case folder = "새로운 폴더…"
   case smart = "새로운 스마트 폴더…"
   case duplicate = "메모 복제"
   case pin = "고정 전환"
@@ -91,7 +90,7 @@ enum Action: String {
   case search, mode
   case save = "저장"
   static let file: [Action] = [
-    .new, .folder, .smart, .duplicate, .pin, .attach, .load, .export, .html, .portable, .save,
+    .new, .smart, .duplicate, .pin, .attach, .load, .export, .html, .portable, .save,
   ]
 }
 enum Mode: String, CaseIterable {
