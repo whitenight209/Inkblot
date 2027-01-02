@@ -30,12 +30,31 @@ fun note(parent: String, body: String = "") =
 val JsonObject.document get() = getAsJsonObject("document").toString()
 val JsonObject.plain get() = uniffi.inkcore.documentText(document)
 
+fun JsonObject.newNoteIn(scope: String, body: String = ""): JsonObject {
+    val target = if (scope.isEmpty() || scope == "trash") folders.first().id else scope
+    val tree = folders.map { folder ->
+        uniffi.inkcore.TagFolder(folder.id, folder.text("parent").ifEmpty { null },
+            folder.getAsJsonArray("defaultTags")?.map { it.asString }.orEmpty())
+    }
+    return JsonParser.parseString(uniffi.inkcore.createTaggedNote(target, body, tree, emptyList())).asJsonObject
+}
+
 fun JsonObject.checked(): JsonObject {
     require(get("version").asInt == 2)
+    // Cached v2 sync bases can predate the server upgrade.
+    val previous = getAsJsonArray("smart")
+    if (previous.size() > 0) {
+        require(folders.isNotEmpty())
+        for (rule in previous) getAsJsonArray("folders").add(JsonObject().apply {
+            addProperty("id", rule.asJsonObject.id)
+            addProperty("name", rule.asJsonObject.text("name"))
+        })
+        add("smart", JsonArray())
+    }
     val ids = mutableSetOf<String>()
     val parents = folders.associate { it.id to it.text("parent") }
     require(folders.first().text("parent").isEmpty())
-    for (item in folders + notes + getAsJsonArray("smart").map { it.asJsonObject }) {
+    for (item in folders + notes) {
         require(ids.add(UUID.fromString(item.id).toString()))
     }
     for (f in folders) {

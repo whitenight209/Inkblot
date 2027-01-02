@@ -13,11 +13,6 @@
           let focused =
             field.currentEditor() != nil && field.currentEditor() === alert.window.firstResponder
           let text = Self.testName
-          if let button = alert.accessoryView?.subviews.compactMap({ $0 as? NSButton }).first(
-            where: { $0.title == "고정됨" })
-          {
-            button.performClick(nil)
-          }
           field.currentEditor()?.insertText(text)
           let width = field.visibleRect.intersection(field.bounds).width
           let expected = (text as NSString).size(withAttributes: [.font: field.font!]).width
@@ -35,7 +30,7 @@
       }
       RunLoop.main.add(timer, forMode: .modalPanel)
     }
-    @MainActor static var testName = "고정한 메모"
+    @MainActor static var testName = "테스트 폴더"
     @MainActor static var failed = false
     @MainActor func regression() async {
       guard isRegression else { return }
@@ -170,10 +165,9 @@
       let restored = width()
       print("restored", restored, "text container", controller.view?.textContainer?.size.width ?? 0)
       if abs(initial - restored) > 3 || restored < 185 { Self.failed = true }
-      NSLog("legacy folder")
-      let folder = Folder(name: "테스트 폴더")
-      store.db.folders.append(folder)
+      perform(.folder)
       await wait()
+      guard let folder = db.folders.first(where: { $0.name == Self.testName }) else { exit(7) }
       NSLog("move")
       move(note.id, to: folder.id)
       await wait()
@@ -182,17 +176,13 @@
         copy.body == note.body, copy.pinned == note.pinned
       else { exit(8) }
       print("Folder creation, move, reload OK")
-      let child = Folder(name: "하위 폴더", parent: folder.id)
-      store.db.folders.append(child)
+      Self.testName = "하위 폴더"
+      folderDialog(parent: folder.id)
       await wait()
+      guard let child = db.folders.first(where: { $0.name == Self.testName }),
+        child.parent == folder.id else { exit(9) }
       move(note.id, to: child.id)
       await wait()
-      Self.testName = "고정 모음"
-      perform(.smart)
-      await wait()
-      guard let rule = db.smart.first(where: { $0.name == Self.testName }),
-        rule.conditions == [.pinned], results.contains(where: { $0.id == note.id })
-      else { exit(10) }
       selection = note.id
       media = MediaTarget(note: note.id)
       await wait()
@@ -241,11 +231,10 @@
       guard
         reopened.matches(.all, query: "2026").contains(where: {
           $0.id == note.id && $0.body == changed
-        }), reopened.matches(.folder(child.id)).first?.attachments.first?.strokes == strokes,
-        reopened.matches(.smart(rule.id)).contains(where: { $0.id == note.id })
+        }), reopened.matches(.folder(child.id)).first?.attachments.first?.strokes == strokes
       else { exit(12) }
       print(
-        "Nested folder, smart condition, sketch sheet, stroke persistence, table editing, Vision search OK"
+        "Nested folder, sketch sheet, stroke persistence, table editing, Vision search OK"
       )
       await richRegression()
       await liveRegression(reopened: false)

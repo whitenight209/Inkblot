@@ -32,8 +32,8 @@ import Testing
     measure("title-sort") { #expect(db.matches(.all, alphabetical: true).count == 500) }
     measure("search") { #expect(db.matches(.all, query: "한글 이모지").count == 500) }
     measure("tags") { #expect(db.notes.flatMap(\.tags).count == 500) }
-    measure("smart-tasks") {
-      #expect(!db.notes.contains { Criterion.task.accepts($0, now: Date()) })
+    measure("task-detection") {
+      #expect(!db.notes.contains { (try? documentContains(document: $0.document.json, feature: "task")) == true })
     }
     let url = URL.temporaryDirectory.appending(path: UUID().uuidString).appending(
       path: "Library.json")

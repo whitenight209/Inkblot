@@ -1,46 +1,5 @@
 import AppKit
 
-enum Criterion: String, CaseIterable, Codable {
-  case pinned = "고정됨"
-  case attachment = "첨부 파일"
-  case task = "미완료 항목"
-  case done = "완료 항목"
-  case table = "표"
-  case tag = "태그"
-  case sketch = "스케치"
-  case today = "오늘 수정"
-  case week = "지난 7일 수정"
-  case month = "지난 30일 수정"
-  func accepts(_ n: Note, now: Date) -> Bool {
-    switch self {
-    case .pinned: n.pinned
-    case .attachment: !n.attachments.isEmpty
-    case .sketch: n.attachments.contains { $0.strokes != nil }
-    case .tag: !n.tags.isEmpty
-    case .task, .done, .table:
-      (try? documentContains(document: n.document.json, feature: String(describing: self))) ?? false
-    case .today, .week, .month:
-      (Calendar.current.dateComponents(
-        [.day], from: Calendar.current.startOfDay(for: n.updated),
-        to: Calendar.current.startOfDay(for: now)
-      ).day ?? 100) < (self == .today ? 1 : self == .week ? 7 : 30)
-    }
-  }
-}
-extension Smart {
-  func matches(_ n: Note, now: Date = Date()) -> Bool {
-    var checks = query.split(whereSeparator: \.isWhitespace).map { term -> Bool in
-      if term.hasPrefix("#"), term.count > 1 {
-        return n.tags.contains {
-          $0.localizedCaseInsensitiveCompare(String(term.dropFirst())) == .orderedSame
-        }
-      }
-      return n.searchable.localizedStandardContains(String(term))
-    }
-    checks += (conditions ?? []).map { $0.accepts(n, now: now) }
-    return any == true ? checks.contains(true) : checks.allSatisfy { $0 }
-  }
-}
 extension Note {
   var searchable: String {
     var text = document.plain

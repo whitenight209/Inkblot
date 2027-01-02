@@ -9,7 +9,7 @@ use axum::{
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::VecDeque,
     env, fs,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
@@ -28,75 +28,6 @@ static MEDIA: LazyLock<regex::Regex> = LazyLock::new(|| {
 type Reply = Result<Response, Code>;
 const INTERNAL: Code = Code::INTERNAL_SERVER_ERROR;
 const INVALID: Code = Code::UNPROCESSABLE_ENTITY;
-
-// v2 notes still reference a physical storage folder. Keep the original
-// root and allow legacy folders to be renamed, moved or removed, never added.
-fn check_folders(data: &serde_json::Value, existing: Option<&str>) -> Result<(), Code> {
-    let folders = data["folders"].as_array().ok_or(INVALID)?;
-    let home = folders
-        .first()
-        .and_then(|f| f["id"].as_str())
-        .ok_or(INVALID)?;
-    let mut saved_rules = HashMap::new();
-    if let Some(existing) = existing {
-        let mut old: serde_json::Value = serde_json::from_str(existing).map_err(|_| INTERNAL)?;
-        let ids: HashSet<_> = old["folders"]
-            .as_array()
-            .ok_or(INTERNAL)?
-            .iter()
-            .filter_map(|f| f["id"].as_str())
-            .collect();
-        if old["folders"][0]["id"] != home
-            || folders
-                .iter()
-                .any(|f| f["id"].as_str().is_none_or(|id| !ids.contains(id)))
-        {
-            return Err(INVALID);
-        }
-        for rule in old["smart"].as_array_mut().ok_or(INTERNAL)? {
-            saved_rules.insert(rule["id"].as_str().ok_or(INTERNAL)?.to_owned(), rule.take());
-        }
-    } else if folders.len() != 1 {
-        return Err(INVALID);
-    }
-
-    for rule in data["smart"].as_array().ok_or(INVALID)? {
-        // Existing saved searches from older releases must still sync.
-        if saved_rules.get(rule["id"].as_str().ok_or(INVALID)?) == Some(rule) {
-            continue;
-        }
-        let query = rule["query"].as_str().ok_or(INVALID)?;
-        let conditions = match &rule["conditions"] {
-            serde_json::Value::Null => &[][..],
-            serde_json::Value::Array(items) => items.as_slice(),
-            _ => return Err(INVALID),
-        };
-        if rule["name"].as_str().is_none_or(|s| s.trim().is_empty())
-            || (!rule["any"].is_null() && !rule["any"].is_boolean())
-            || (query.trim().is_empty() && conditions.is_empty())
-            || conditions.iter().any(|c| {
-                !matches!(
-                    c.as_str(),
-                    Some(
-                        "고정됨"
-                            | "첨부 파일"
-                            | "미완료 항목"
-                            | "완료 항목"
-                            | "표"
-                            | "태그"
-                            | "스케치"
-                            | "오늘 수정"
-                            | "지난 7일 수정"
-                            | "지난 30일 수정"
-                    )
-                )
-            })
-        {
-            return Err(INVALID);
-        }
-    }
-    Ok(())
-}
 
 struct Library {
     path: String,
@@ -139,7 +70,7 @@ impl Library {
             }
         }
         if let Some(t) = &tag {
-            let data = inkcore::load_library(path.clone())?;
+            let (data, converted) = inkcore::load_snapshot(path.clone())?;
             ensure!(data.len() <= LIMIT);
             if legacy.try_exists()? {
                 ensure!(
@@ -147,6 +78,11 @@ impl Library {
                     "conflicting snapshots"
                 );
                 fs::rename(legacy, backup)?;
+            }
+            if converted {
+                let next = etag(&data);
+                inkcore::save_library(path.clone(), data, Some(next.clone()))?;
+                tag = Some(next);
             }
         }
         Ok(Self {
@@ -191,16 +127,23 @@ impl Library {
         if expected != self.tag {
             return Err(Code::PRECONDITION_FAILED);
         }
-        // Both wire formats contain the complete folders and smart arrays.
+        // Both full and delta uploads carry all folders. Saved searches are retired.
         let payload: serde_json::Value = serde_json::from_str(&data).map_err(|_| INVALID)?;
-        if delta != payload.get("noteOrder").is_some()
+        if payload["smart"]
+            .as_array()
+            .is_none_or(|rows| !rows.is_empty())
+            || delta != payload.get("noteOrder").is_some()
             || (delta && (!payload["noteOrder"].is_array() || self.tag.is_none()))
         {
             return Err(INVALID);
         }
         let old = if let Some(t) = &self.tag {
             let previous = inkcore::load_library(self.path.clone()).map_err(|_| INTERNAL)?;
-            check_folders(&payload, Some(&previous))?;
+            let prior: serde_json::Value = serde_json::from_str(&previous).map_err(|_| INTERNAL)?;
+            if payload["folders"][0]["id"] != prior["folders"][0]["id"] {
+                return Err(INVALID);
+            }
+            drop(prior);
             drop(payload);
             let hashes = inkcore::manifest(&previous).map_err(|_| INTERNAL)?;
             if delta {
@@ -208,7 +151,6 @@ impl Library {
             }
             Some((t.clone(), hashes))
         } else {
-            check_folders(&payload, None)?;
             None
         };
         if data.len() > LIMIT {

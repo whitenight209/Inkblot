@@ -83,7 +83,7 @@
 | 39 | 메모 태그 추가·삭제·수정 | Tags · NSTokenField | [NSTokenField](https://developer.apple.com/documentation/appkit/nstokenfield) | 유지 | 앱 | macOS 토큰 입력과 Rust의 중복 제거를 사용한다. |
 | 40 | 본문 #태그·자동완성 | Library · InsertionMenu | [NSTokenField](https://developer.apple.com/documentation/appkit/nstokenfield) · [nucleo-matcher](https://docs.rs/nucleo-matcher/latest/nucleo_matcher/) | 후보 | 앱 | 태그 수가 많아지면 후보 순위만 바꿀 수 있다. 잠긴 폴더는 후보에서 제거한다. |
 | 41 | 태그 다중 선택·모두 또는 하나 이상 | Scope · NoteListIndex | [SQLite FTS5](https://sqlite.org/fts5.html) | 유지 | 앱 | 현재는 캐시한 집합 연산을 사용한다. 대용량에서는 SQL 교집합과 비교할 수 있다. |
-| 42 | 스마트 폴더·조건 저장 | Smart · Criterion | [rusqlite](https://docs.rs/rusqlite/latest/rusqlite/) | 유지 | 모델 | 고정, 첨부, 미완료, 완료, 표, 태그, 스케치, 오늘, 최근 7일·30일 조건이 있다. |
+| 42 | 이전 검색 폴더 전환 | convert_folders | rusqlite | 전환 | 통합 | ID와 이름을 유지하고 원본 메모 위치는 바꾸지 않는다. |
 | 43 | 전체 메모·첨부 이름·OCR 검색 | SQLite FTS5 · SearchRequest | [SQLite FTS5](https://sqlite.org/fts5.html) · [tantivy](https://docs.rs/tantivy/latest/tantivy/) | 유지 | 앱 | FTS 결과를 보완하는 문자열 검색이 있다. 별도 색인 도입은 실제 검색 병목을 측정한 뒤 결정한다. |
 | 44 | 현재 메모에서 찾기 | NSTextFinder · ⌘F | [NSTextFinder](https://developer.apple.com/documentation/appkit/nstextfinder) | 유지 | 소스 | 시스템 찾기 명령 연결을 확인했다. 모든 키보드 조합을 시험하지 않았다. |
 

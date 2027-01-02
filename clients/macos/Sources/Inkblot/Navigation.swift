@@ -37,7 +37,7 @@ import AppKit
   }()
   weak var w: Workspace?
   var roots = [Node]()
-  var folders = [Folder](), smart = [Smart](), tags = [String]()
+  var folders = [Folder](), tags = [String]()
   var counts = [Scope: Int]()
   var syncing = false
   private var combined: Scope?
@@ -50,12 +50,11 @@ import AppKit
     let index = w.listings
     let filter = (w.scope?.selectedTags.count ?? 0) > 1 ? w.scope : nil
     let rebuild = combined != filter ||
-      accessRevision != w.locks.revision || folders != db.folders || smart != db.smart
+      accessRevision != w.locks.revision || folders != db.folders
       || tags != index.tags
     if rebuild {
       accessRevision = w.locks.revision
       folders = db.folders
-      smart = db.smart
       tags = index.tags
       combined = filter
       counts.removeAll()
@@ -73,7 +72,6 @@ import AppKit
           Node(nil, Session.demo == nil ? "나의 Mac" : "임시 보관함 · 테스트 전용", ""),
           Node(.all, "모든 메모", "tray.full"),
         ] + children(nil)
-      roots += smart.map { Node(.smart($0.id), $0.name, "folder.badge.gearshape") }
       roots.append(Node(.trash, "최근 삭제된 항목", "trash"))
       if !tags.isEmpty {
         roots.append(Node(nil, "태그", ""))
@@ -215,9 +213,6 @@ import AppKit
         w.selectTags(tags, any: option)
       }.state = any == option ? .on : .off
     }
-    menu.command("스마트 폴더로 저장…") {
-      w.folderDialog(initialTags: tags, matchAny: any)
-    }
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -249,6 +244,7 @@ import AppKit
       }
       menu.addItem(.separator())
       menu.command("기본 태그 편집…") { w.editTags(.folder(id)) }
+      menu.command("새로운 하위 폴더…") { w.folderDialog(parent: id) }
       menu.command("이름 변경…") { w.folderDialog(folder: f) }
       if id != folders.first?.id && !w.locks.contains(id) {
         let move = menu.branch("폴더 이동")
@@ -279,17 +275,9 @@ import AppKit
     case .tags(let selection, let any):
       filterOptions(menu, w, selection, any)
       menu.addItem(.separator())
-    case .smart(let id):
-      menu.command("조건 편집…") { w.folderDialog(rule: w.db.smart.first { $0.id == id }) }
-      menu.command("스마트 폴더 삭제…") {
-        if w.confirm("스마트 폴더를 삭제하겠습니까?", "메모는 유지됩니다.") {
-          w.store.db.smart.removeAll { $0.id == id }
-          w.scope = .all
-        }
-      }
     default: break
     }
-    menu.command("새로운 스마트 폴더…") { w.perform(.smart) }
+    menu.command("새로운 폴더…") { w.perform(.folder) }
     return menu
   }
 }

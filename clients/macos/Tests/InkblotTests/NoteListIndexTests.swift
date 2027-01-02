@@ -14,9 +14,7 @@ import Testing
     }
     let a = store.db.folders[0].id
     let b = Folder(name: "하위", parent: a)
-    let smart = Smart(name: "검사", query: "#할일", conditions: [.task])
     store.db.folders.append(b)
-    store.db.smart = [smart]
     let first = Note(folder: a, body: "# 항목 10\n\n- [ ] #할일\n두 줄\n셋\n끝", pinned: true)
     let child = Note(
       folder: b.id, body: "항목 2",
@@ -29,7 +27,7 @@ import Testing
       let db = store.db
       let index = store.listings
       let scopes: [Scope] = [
-        .all, .trash, .folder(a), .folder(b.id), .smart(smart.id), .tag("할일"), .tag("수정"),
+        .all, .trash, .folder(a), .folder(b.id), .tag("할일"), .tag("수정"),
       ]
       for scope in scopes {
         #expect(index.count(scope) == db.matches(scope).count)
@@ -50,9 +48,6 @@ import Testing
     store.db.notes[0].folder = b.id
     store.db.notes[1].attachments[0].recognized = "갱신"
     compare()
-    store.db.smart[0].conditions = [.done]
-    store.db.smart[0].query = "#수정"
-    compare()
     store.db.notes[0].deleted = Date()
     compare()
     store.db.notes[0].deleted = nil
@@ -65,14 +60,12 @@ import Testing
   @Test func midnight() {
     var db = Library()
     let now = Date()
-    let smart = Smart(name: "오늘", query: "", conditions: [.today])
-    db.smart = [smart]
     db.notes = [Note(folder: db.folders[0].id, body: "날짜", updated: now)]
     let index = NoteListIndex()
     index.refresh(db, now: now)
-    #expect(index.count(.smart(smart.id)) == 1)
+    #expect(index.count(.folder(db.folders[0].id)) == 1)
     index.refresh(db, now: Calendar.current.date(byAdding: .day, value: 1, to: now)!)
-    #expect(index.count(.smart(smart.id)) == 0)
+    #expect(index.count(.folder(db.folders[0].id)) == 1)
   }
 }
 

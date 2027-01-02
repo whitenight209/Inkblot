@@ -41,9 +41,16 @@ fn read(c: &Connection) -> Result<V> {
 }
 #[uniffi::export]
 pub fn load_library(path: String) -> Result<String> {
+    Ok(load_snapshot(path)?.0)
+}
+
+// The server persists a converted snapshot with its new ETag atomically.
+pub fn load_snapshot(path: String) -> Result<(String, bool)> {
     let mut db = open(&path)?;
     let tx = db.transaction()?;
-    Ok(read(&tx)?.to_string())
+    let mut library = read(&tx)?;
+    let converted = convert_folders(&mut library)?;
+    Ok((library.to_string(), converted))
 }
 #[uniffi::export]
 pub fn load_sync(path: String) -> Result<Option<String>> {

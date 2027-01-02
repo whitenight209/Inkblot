@@ -67,11 +67,9 @@ struct FolderLockTests {
         attachments: [Attachment(name: "보고서", data: Data(), recognized: "인식문자")],
         pinned: test.pinned, deleted: test.trash ? Date() : nil,
         publication: test.published ? .published : .draft)
-      let smart = Smart(name: "검색", query: "보고서")
       let control = Note(folder: root.id, body: "공개")
       store.db.folders += [deep, sibling, child, parent]
       store.db.notes = [note, control]
-      store.db.smart = [smart]
       let original = store.db
       let visible = test.location == .root || test.location == .sibling
       let live = visible && !test.trash
@@ -83,7 +81,7 @@ struct FolderLockTests {
       #expect(display.folders.contains(parent))
       #expect(!display.folders.contains(child) && !display.folders.contains(deep))
       #expect(list.tags.contains("숨은태그") == live)
-      #expect(list.count(.smart(smart.id)) == (live ? 1 : 0))
+      #expect(list.results(.folder(folder.id), query: "", alphabetical: false).contains(note) == live)
       #expect(list.count(.tag("숨은태그")) == (live ? 1 : 0))
       #expect(list.count(.trash) == (test.trash && visible ? 1 : 0))
       let scope: Scope = test.trash ? .trash : .all
@@ -174,7 +172,7 @@ struct FolderLockTests {
       locks.restrict(to: .folder(root), in: store.db)
       #expect(locks.opened == [root])
       #expect(locks.display(store).notes.isEmpty)
-      for scope: Scope? in [.all, .trash, .tag("tag"), .smart(UUID()), nil] {
+      for scope: Scope? in [.all, .trash, .tag("tag"), .tags(["tag"], any: true), nil] {
         #expect(locks.enter(deep.id, in: store.db, password: secret))
         locks.restrict(to: scope, in: store.db)
         #expect(locks.opened.isEmpty)

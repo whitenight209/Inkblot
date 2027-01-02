@@ -195,9 +195,6 @@ extension Workspace {
               {
                 scope = .all
               }
-              if case .smart(let id) = scope, !merged.smart.contains(where: { $0.id == id }) {
-                scope = .all
-              }
             }
             let saved = store.revision
             if let remote, remote.tag != syncState?.tag {

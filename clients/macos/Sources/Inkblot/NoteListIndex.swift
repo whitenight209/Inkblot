@@ -1,12 +1,11 @@
 import Foundation
 
 // In-memory only. Switching folders must not parse the entire library again.
-// Each rebuild reuses tag and smart-folder membership for unchanged notes.
+// Each rebuild reuses tag membership for unchanged notes.
 final class NoteListIndex {
   private struct Membership {
     let note: Note
     let tags: Set<String>
-    let smart: [UUID]
   }
   private var byID = [UUID: Note]()
   func matching(_ ids: [UUID], trash: Bool) -> [Note] {
@@ -17,7 +16,6 @@ final class NoteListIndex {
   }
   private var membership = [UUID: Membership]()
   private var groups = [Scope: [Note]]()
-  private var rules = [Smart]()
   private var lastQuery: (scope: Scope, text: String, alphabetical: Bool, notes: [Note])?
   typealias Section = (name: String, notes: [Note])
   private var grouped: (count: Int, sections: [Section])?
@@ -57,7 +55,6 @@ final class NoteListIndex {
     let calendar = Calendar.current
     let sameDay = day.map { $0.start <= now && now < $0.end } == true && zone == calendar.timeZone
     guard stale || !sameDay else { return }
-    let reuse = sameDay && rules == db.smart
     var fresh = [UUID: Membership]()
     tagCounts.removeAll(keepingCapacity: true)
     byID.removeAll(keepingCapacity: true)
@@ -71,17 +68,14 @@ final class NoteListIndex {
         continue
       }
       let entry: Membership
-      if reuse, let old = membership[note.id], old.note == note {
+      if let old = membership[note.id], old.note == note {
         entry = old
       } else {
-        entry = Membership(
-          note: note, tags: note.tags,
-          smart: db.smart.compactMap { $0.matches(note, now: now) ? $0.id : nil })
+        entry = Membership(note: note, tags: note.tags)
       }
       fresh[note.id] = entry
       groups[.all, default: []].append(note)
       groups[.folder(note.folder), default: []].append(note)
-      for id in entry.smart { groups[.smart(id), default: []].append(note) }
       for tag in entry.tags { tagCounts[tag, default: 0] += 1 }
     }
     previews = previews.filter { key, _ in
@@ -90,7 +84,6 @@ final class NoteListIndex {
     }
     membership = fresh
     tags = tagCounts.keys.sorted()
-    rules = db.smart
     day = calendar.dateInterval(of: .day, for: now)
     zone = calendar.timeZone
     stale = false

@@ -97,9 +97,9 @@ extension Delegate: NSMenuDelegate {
     file.delegate = self
     for action in Action.file {
       if [.duplicate, .attach, .export, .save].contains(action) { file.addItem(.separator()) }
-      let key: [Action: String] = [.new: "n", .smart: "n", .duplicate: "d", .save: "s"]
+      let key: [Action: String] = [.new: "n", .folder: "n", .duplicate: "d", .save: "s"]
       file.command(
-        action.rawValue, key[action] ?? "", action == .smart ? [.shift, .command] : .command
+        action.rawValue, key[action] ?? "", action == .folder ? [.shift, .command] : .command
       ) { post(action) }
     }
     file.addItem(.separator())
@@ -336,7 +336,7 @@ extension Delegate: NSMenuDelegate {
   ) -> NSToolbarItem? {
     if id == search.itemIdentifier { return search }
     let specs = [
-      "sidebar": ("사이드바", "sidebar.left"), "folder": ("새로운 스마트 폴더", "folder.badge.gearshape"),
+      "sidebar": ("사이드바", "sidebar.left"), "folder": ("새로운 폴더", "folder.badge.plus"),
       "gallery": ("보기 전환", "square.grid.2x2"), "trash": ("삭제", "trash"),
       "new": ("새로운 메모", "square.and.pencil"), "format": ("서식", "textformat"),
       "task": ("체크리스트", "checklist"), "table": ("표", "tablecells"), "insert": ("삽입", "plus.circle"),
@@ -381,7 +381,7 @@ extension Delegate: NSMenuDelegate {
     let menu = NSMenu()
     switch key {
     case "sidebar": toggleSidebar(nil)
-    case "folder": w.perform(.smart)
+    case "folder": w.perform(.folder)
     case "gallery": w.gallery.toggle()
     case "trash":
       if !w.batch.isEmpty { w.applySelection(w.batch) } else if let n = w.current { w.delete(n) }

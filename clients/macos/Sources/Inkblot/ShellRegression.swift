@@ -25,16 +25,27 @@
       await pause()
       if CommandLine.arguments.contains("--links-only") { await smartLinkRegression(reopened: false); return }
       if CommandLine.arguments.contains("--code-lines-only") { await codeLineRegression(); return }
-      if CommandLine.arguments.contains("--smart-only") {
-        let before = db.folders
-        let count = db.smart.count
-        Self.testName = "고정한 메모"
-        check(Action.file.filter { $0.rawValue.contains("폴더") } == [.smart], "one smart command")
-        perform(.smart)
+      if CommandLine.arguments.contains("--folder-create-only") {
+        let home = db.folders[0].id
+        let before = db.matches(.folder(home)).map(\.id)
+        Self.testName = "작업 기록"
+        check(Action.file.filter { $0.rawValue.contains("폴더") } == [.folder], "one folder command")
+        perform(.folder)
         await pause()
-        check(!Self.failed && db.folders == before && db.smart.count == count + 1, "no physical folder created")
-        check(db.smart.last?.name == Self.testName && db.smart.last?.conditions == [.pinned], "saved criterion")
-        check(scope == db.smart.last.map { .smart($0.id) }, "select saved smart folder")
+        guard let folder = db.folders.last, folder.name == Self.testName else { exit(172) }
+        check(!Self.failed && scope == .folder(folder.id), "created folder selected")
+        perform(.new)
+        await pause()
+        check(current?.folder == folder.id && results.count == 1, "blank note in selected folder")
+        Self.testName = "오늘 기록"
+        folderDialog(parent: folder.id)
+        await pause()
+        guard let child = db.folders.last, child.parent == folder.id else { exit(172) }
+        shell.detail.create.performClick(nil)
+        await pause()
+        check(current?.folder == child.id && scope == .folder(child.id), "new note inside subfolder")
+        check(listings.count(.folder(child.id)) == 1, "subfolder count")
+        check(before == db.matches(.folder(home)).map(\.id), "home unchanged")
         return
       }
       let detail = shell.detail

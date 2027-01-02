@@ -23,19 +23,27 @@ struct FeatureTests {
     #expect({ db.reparent(c.id, to: nil) }())
     #expect(db.ancestors(c.id).isEmpty)
   }
-  @Test func smartFilters() throws {
-    let old = Date().addingTimeInterval(-40 * 86400)
-    var n = Note(
-      folder: UUID(), body: "산책 #여행\n- [ ] 책\n```\n- [x] 코드\n```", updated: old, pinned: true)
-    let rule = Smart(name: "여행", query: "#여행", conditions: [.task, .pinned])
-    #expect(rule.matches(n))
-    #expect(!Criterion.done.accepts(n, now: Date()))
-    #expect(!Criterion.month.accepts(n, now: Date()))
-    #expect(!Smart(name: "test", query: "#여", conditions: [.task]).matches(n))
-    n.pinned = false
-    #expect(!rule.matches(n))
-    #expect(Smart(name: "test", query: "미일치", conditions: [.task, .done], any: true).matches(n))
-    #expect(try JSONDecoder().decode(Smart.self, from: JSONEncoder().encode(rule)) == rule)
+  @Test func folderMigration() throws {
+    var original = Library()
+    let home = original.folders[0].id
+    let id = UUID()
+    original.notes = [Note(folder: home, body: "여행 #여행", pinned: true)]
+    var json = try #require(JSONSerialization.jsonObject(with: Data(original.coreJSON().utf8)) as? [String: Any])
+    json["smart"] = [["id": id.uuidString, "name": "여행", "query": "#여행", "conditions": ["고정됨"]]]
+    let raw = String(decoding: try JSONSerialization.data(withJSONObject: json), as: UTF8.self)
+    var db = try Library.fromCore(raw)
+    #expect(db.folders.map(\.id) == [home, id])
+    #expect(db.notes == original.notes)
+    #expect(db.matches(.folder(id)).isEmpty)
+    let draft = try db.newNote(in: id)
+    db.notes.append(draft)
+    #expect(db.matches(.folder(id)) == [draft])
+    #expect(db.matches(.folder(home)) == original.notes)
+    #expect(try Library.fromCore(db.coreJSON()) == db)
+    let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".db")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try db.write(url)
+    #expect(try Library.read(url) == db)
   }
   @Test func tableEdit() throws {
     let body = "이전\n| 헤더 |  |\n| :--- | ---: |\n| A | B |\n\n이후"

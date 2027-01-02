@@ -15,7 +15,7 @@ mod transport;
 mod tree;
 
 pub use model::edit_selection;
-pub use store::{load_library, load_sync, save_library};
+pub use store::{load_library, load_snapshot, load_sync, save_library};
 pub use sync::{apply_delta, delta_since, make_delta, manifest, Manifest};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -62,6 +62,23 @@ fn id(v: &V) -> Result<&str> {
 fn new_id() -> String {
     Uuid::new_v4().to_string().to_uppercase()
 }
+// Previous v2 clients stored saved searches separately. Their results never
+// owned any notes. Keep the IDs and names without moving or copying matches.
+// The empty array remains in v2 so old readers can open the same library.
+fn convert_folders(db: &mut V) -> Result<bool> {
+    if array(&db["smart"])?.is_empty() {
+        return Ok(false);
+    }
+    validate(db)?;
+    let saved = db["smart"].take();
+    db["smart"] = json!([]);
+    let folders = db["folders"].as_array_mut().ok_or(Failure::Invalid)?;
+    for rule in array(&saved)? {
+        folders.push(json!({"id":rule["id"], "name":rule["name"]}));
+    }
+    Ok(true)
+}
+
 fn validate(db: &V) -> Result<()> {
     if db["version"] != 2
         || db["folders"][0]["parent"] != V::Null

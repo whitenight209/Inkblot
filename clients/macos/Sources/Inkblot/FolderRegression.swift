@@ -7,7 +7,6 @@
       let base = Calendar.current.startOfDay(for: Date()).addingTimeInterval(120)
       let tail = String(repeating: "여기는 긴 본문입니다. 여러 줄을 포함합니다.\n", count: 18)
 
-      sample.smart = [Smart(name: "할 일", query: "", conditions: [.task])]
       for (i, f) in sample.folders.enumerated() {
         for j in 0..<(20 + i) {
           var body = "# Group \(i) - \(j)\n- [ ] 내용 #확인\n두 번째 줄\n세 번째 줄\n" + (j == 0 ? "" : tail)

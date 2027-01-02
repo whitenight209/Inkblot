@@ -86,7 +86,6 @@ struct Note: Codable, Identifiable, Hashable {
 enum Scope: Hashable {
   case all
   case trash
-  case smart(UUID)
   case folder(UUID)
   case tag(String)
   case tags(Set<String>, any: Bool)
@@ -106,15 +105,27 @@ enum Scope: Hashable {
     matchesAny ? !selectedTags.isDisjoint(with: available) : selectedTags.isSubset(of: available)
   }
 }
-struct Smart: Equatable, Codable, Identifiable {
-  var id = UUID()
-  var name: String
-  var query: String
-  var conditions: [Criterion]?
-  var any: Bool?
-}
 struct Library: Codable, Equatable {
-  var smart = [Smart]()
+  // Only the v2 compatibility field remains. Former saved searches become
+  // ordinary folders, with no implied ownership of matching notes.
+  private enum CodingKeys: String, CodingKey { case version, folders, notes, smart }
+  init() {}
+  init(from decoder: Decoder) throws {
+    let data = try decoder.container(keyedBy: CodingKeys.self)
+    version = try data.decode(Int.self, forKey: .version)
+    folders = try data.decode([Folder].self, forKey: .folders)
+    guard !folders.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+    let legacy = try data.decodeIfPresent([Folder].self, forKey: .smart) ?? []
+    folders += legacy.map { Folder(id: $0.id, name: $0.name) }
+    notes = try data.decode([Note].self, forKey: .notes)
+  }
+  func encode(to encoder: Encoder) throws {
+    var data = encoder.container(keyedBy: CodingKeys.self)
+    try data.encode(version, forKey: .version)
+    try data.encode(folders, forKey: .folders)
+    try data.encode(notes, forKey: .notes)
+    try data.encode([Folder](), forKey: .smart)
+  }
   var version = 2
   var folders = [Folder(name: "메모")]
   var notes = [Note]()
@@ -134,8 +145,6 @@ struct Library: Codable, Equatable {
         return words.allSatisfy { text.localizedStandardContains(String($0)) }
       }
       switch scope {
-      case .smart(let id):
-        return smart.first(where: { $0.id == id })?.matches(note) ?? false
       case .folder(let id): return note.folder == id
       case .tag, .tags: return scope.matchesTags(note.tags)
       default: return true
@@ -185,7 +194,7 @@ struct Library: Codable, Equatable {
   func checked() throws -> Library {
     let db = self
     let ids = Set(db.folders.map(\.id))
-    guard Set(db.smart.map(\.id)).count == db.smart.count, db.validTree, db.version == 2, !ids.isEmpty, ids.count == db.folders.count,
+    guard db.validTree, db.version == 2, !ids.isEmpty, ids.count == db.folders.count,
       Set(db.notes.map(\.id)).count == db.notes.count,
       db.notes.allSatisfy({ ids.contains($0.folder) })
     else { throw CocoaError(.fileReadCorruptFile) }

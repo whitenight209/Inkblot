@@ -36,7 +36,6 @@ enum Session {
     let work = Folder(name: "프로젝트")
     let travel = Folder(name: "여행")
     db.folders += [work, travel]
-    db.smart = [Smart(name: "할 일", query: "[ ]")]
     db.notes = [
       Note(
         folder: work.id,
@@ -84,7 +83,6 @@ extension Session {
     else { return }
     let same =
       previous.notes == store.db.notes && previous.folders == store.db.folders
-      && previous.smart == store.db.smart
     let additions =
       InsertKind.allCases.filter(\.extra).map { String(describing: $0) } + ["turn", "duplicate"]
     let available = additions.filter { name in

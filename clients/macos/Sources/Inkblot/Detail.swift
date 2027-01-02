@@ -46,7 +46,6 @@ extension Workspace {
       return
     }
     n.attachments = attachments
-    if case .smart = scope { scope = .all }
     if scope == .trash { scope = .all }
     openNewNote(n)
   }
@@ -114,88 +113,52 @@ extension Workspace {
     a.addButton(withTitle: "취소").keyEquivalent = "\r"
     return a.runModal() == .alertFirstButtonReturn
   }
-  func folderDialog(
-    folder: Folder? = nil, rule: Smart? = nil,
-    initialTags: Set<String> = [], matchAny: Bool = false
-  ) {
-    let a = NSAlert()
-    let smart = folder == nil
-    a.messageText = smart ? (rule == nil ? "새로운 스마트 폴더" : "스마트 폴더 편집") : "이름 변경"
-    if smart { a.informativeText = "검색어나 #태그를 입력하거나 아래 조건을 하나 이상 선택하세요." }
-    let name = NSTextField(string: folder?.name ?? rule?.name ?? "")
+  func folderDialog(folder: Folder? = nil, parent: UUID? = nil) {
+    let alert = NSAlert()
+    alert.messageText = folder != nil ? "이름 변경" : parent == nil ? "새로운 폴더" : "새로운 하위 폴더"
+    let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 292, height: 28))
+    name.stringValue = folder?.name ?? ""
     name.placeholderString = "이름"
-    let filter = NSTextField(string: rule?.query ?? initialTags.sorted().map { "#" + $0 }.joined(separator: " "))
-    filter.placeholderString = "단어 또는 #태그 (선택 사항)"
-    // NSAlert sizes its accessory by frame. Do not derive the field width from empty text.
-    let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: smart ? 278 : 36))
-    let fields: [NSTextField] = smart ? [name, filter] : [name]
-    for index in fields.indices {
-      let field = fields[index]
-      field.frame = NSRect(
-        x: 4, y: container.bounds.height - 32 - CGFloat(index) * 38, width: 292, height: 28)
-      field.autoresizingMask = [.width]
-      field.font = .systemFont(ofSize: 14)
-      field.isEditable = true
-      field.isSelectable = true
-      field.usesSingleLineMode = true
-      field.bezelStyle = .roundedBezel
-      container.addSubview(field)
-    }
-    var choices: [NSButton] = []
-    let logic = NSPopUpButton(frame: NSRect(x: 4, y: 169, width: 292, height: 26))
-    if smart {
-      logic.addItems(withTitles: ["다음 조건 모두 충족", "다음 조건 중 하나 이상 충족"])
-      logic.selectItem(at: (rule?.any ?? matchAny) ? 1 : 0)
-      container.addSubview(logic)
-      for (i, c) in Criterion.allCases.enumerated() {
-        let button = NSButton(checkboxWithTitle: c.rawValue, target: nil, action: nil)
-        button.frame = NSRect(x: 4 + (i % 2) * 148, y: 136 - (i / 2) * 31, width: 148, height: 26)
-        button.state = rule?.conditions?.contains(c) == true ? .on : .off
-        container.addSubview(button)
-        choices.append(button)
-      }
-    }
-    a.accessoryView = container
-    a.addButton(withTitle: "확인")
-    a.addButton(withTitle: "취소")
-    a.layout()
-    a.window.initialFirstResponder = name
-    a.window.makeFirstResponder(name)
+    name.usesSingleLineMode = true
+    name.bezelStyle = .roundedBezel
+    alert.accessoryView = name
+    alert.addButton(withTitle: folder == nil ? "만들기" : "저장")
+    alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
+    alert.layout()
+    alert.window.initialFirstResponder = name
+    alert.window.makeFirstResponder(name)
     name.selectText(nil)
     #if DEBUG
-      if isRegression { measureDialog(a, name) }
+      if isRegression { measureDialog(alert, name) }
     #endif
-    guard a.runModal() == .alertFirstButtonReturn else { return }
-    let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    let terms = filter.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    let selected = zip(Criterion.allCases, choices).compactMap { $1.state == .on ? $0 : nil }
-    guard !title.isEmpty, !smart || !terms.isEmpty || !selected.isEmpty,
-      !db.folders.contains(where: { $0.name == title && $0.id != folder?.id }),
-      !db.smart.contains(where: { $0.name == title && $0.id != rule?.id })
-    else {
-      message = "중복되지 않는 이름과 필요한 조건을 입력하세요."
+    while alert.runModal() == .alertFirstButtonReturn {
+      let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !title.isEmpty, !db.folders.contains(where: { $0.name == title && $0.id != folder?.id })
+      else {
+        alert.informativeText = "중복되지 않는 폴더 이름을 입력하세요."
+        name.selectText(nil)
+        continue
+      }
+      if let folder {
+        guard let i = db.folders.firstIndex(where: { $0.id == folder.id }) else { return }
+        store.db.folders[i].name = title
+        return
+      }
+      if let parent, !db.folders.contains(where: { $0.id == parent }) || closed(parent) { return }
+      let raw = createFolder(name: title, parent: parent?.uuidString)
+      guard let created = try? JSONDecoder().decode(Folder.self, from: Data(raw.utf8)) else {
+        message = "폴더 생성 실패"
+        return
+      }
+      store.db.folders.append(created)
+      sidebarSelection.wrappedValue = .folder(created.id)
       return
     }
-    if smart {
-      let f = Smart(
-        id: rule?.id ?? UUID(), name: title, query: terms, conditions: selected,
-        any: logic.indexOfSelectedItem == 1)
-      if let i = db.smart.firstIndex(where: { $0.id == f.id }) {
-        store.db.smart[i] = f
-      } else {
-        store.db.smart.append(f)
-      }
-      scope = .smart(f.id)
-    } else if let folder, let i = db.folders.firstIndex(of: folder) {
-      store.db.folders[i].name = title
-    }
-    query = ""
-    selectFirst()
   }
   func perform(_ action: Action) {
     switch action {
     case .new: create()
-    case .smart: folderDialog()
+    case .folder: folderDialog()
     case .duplicate: if let current, current.deleted == nil { duplicate(current) }
     case .pin:
       if let current, current.deleted == nil { organize(current.id, .pin) }

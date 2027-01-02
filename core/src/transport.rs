@@ -144,8 +144,9 @@ pub fn pull_notes(
     let data = if let Some(prev) = base {
         sync::apply_delta(payload, prev)?
     } else {
-        validate(&parse(&payload)?)?;
-        payload
+        let mut db = parse(&payload)?;
+        validate(&db)?;
+        if convert_folders(&mut db)? { db.to_string() } else { payload }
     };
     Ok(LibraryReply { status, etag, data })
 }

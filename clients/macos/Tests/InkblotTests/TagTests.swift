@@ -104,18 +104,14 @@ struct TagTests {
       Note(folder: folder, body: "third #공통"),
       Note(folder: folder, body: "fourth #macOS #공통", deleted: Date()),
     ]
-    let smart = Smart(name: "saved", query: "#macOS #공통", any: any)
-    db.smart = [smart]
     let filter = Scope.tags(["macOS", "공통"], any: any)
     let index = NoteListIndex()
     index.refresh(db)
     #expect(index.count(.tag("공통")) == 2)
     #expect(index.count(filter) == (any ? 3 : 1))
-    #expect(
-      index.results(filter, query: "", alphabetical: alpha)
-        == db.matches(.smart(smart.id), alphabetical: alpha))
-    #expect(
-      db.matches(filter, alphabetical: alpha) == db.matches(.smart(smart.id), alphabetical: alpha))
+    let filtered = db.matches(filter, alphabetical: alpha)
+    #expect(index.results(filter, query: "", alphabetical: alpha) == filtered)
+    #expect(Set(filtered.map(\.id)) == Set(db.notes.prefix(any ? 3 : 1).map(\.id)))
     let request = SearchRequest(query: "#macOS", trash: false, alphabetical: alpha, revision: 0)
     #expect(Set(request.matches(db.notes)) == Set(db.notes.prefix(2).map(\.id)))
     db.notes[0].assignedTags = nil

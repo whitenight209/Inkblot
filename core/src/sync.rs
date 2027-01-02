@@ -6,13 +6,18 @@ fn index(rows: &V) -> Result<HashMap<&str, &V>> {
 pub fn merge_library(local: String, remote: String, base: Option<String>) -> Result<String> {
     let mut mine = parse(&local)?;
     let mut out = parse(&remote)?;
-    let before = base.as_deref().map(parse).transpose()?;
+    let mut before = base.as_deref().map(parse).transpose()?;
+    convert_folders(&mut mine)?;
+    convert_folders(&mut out)?;
+    if let Some(b) = &mut before {
+        convert_folders(b)?;
+    }
     validate(&mine)?;
     validate(&out)?;
     if let Some(b) = &before {
         validate(b)?;
         if *b == out && mine["folders"][0]["id"] == out["folders"][0]["id"] {
-            return Ok(local);
+            return Ok(mine.to_string());
         }
     }
     let home = out["folders"][0]["id"].clone();
@@ -30,7 +35,7 @@ pub fn merge_library(local: String, remote: String, base: Option<String>) -> Res
             }
         }
     }
-    for key in ["folders", "smart", "notes"] {
+    for key in ["folders", "notes"] {
         let prior = match &before {
             Some(b) => index(&b[key])?,
             None => HashMap::new(),
@@ -52,12 +57,8 @@ pub fn merge_library(local: String, remote: String, base: Option<String>) -> Res
                 {
                     let mut copy = e.clone();
                     copy["id"] = json!(new_id());
-                    if key == "notes" {
-                        copy["document"]["content"].as_array_mut().ok_or(Failure::Invalid)?
+                    copy["document"]["content"].as_array_mut().ok_or(Failure::Invalid)?
                             .insert(0, json!({"type":"paragraph","content":[{"type":"text","text":"충돌 사본"}]}));
-                    } else {
-                        copy["name"] = json!(format!("{} (충돌 사본)", string(&e["name"])?))
-                    }
                     merged.push(copy);
                 }
             }
@@ -141,6 +142,35 @@ pub fn apply_delta(payload: String, base: String) -> Result<String> {
         next["notes"] = V::Array(rows);
         next.as_object_mut().unwrap().remove("noteOrder");
     }
+    convert_folders(&mut next)?;
     validate(&next)?;
     Ok(next.to_string())
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+    #[test]
+    fn previous_base_and_new_folder_share_one_identity() {
+        let home = new_id();
+        let saved = new_id();
+        let existing = model::new_note(home.clone(), "메모 #기록".into());
+        let old = json!({"version":2,"folders":[{"id":home,"name":"메모"}],
+            "smart":[{"id":saved,"name":"기록","query":"#기록"}],"notes":[existing]});
+        let mut next = old.clone();
+        assert!(convert_folders(&mut next).unwrap());
+        assert!(!convert_folders(&mut next).unwrap());
+        let draft = model::new_note(saved.clone(), "".into());
+        let mut local = next.clone();
+        local["notes"].as_array_mut().unwrap().push(draft.clone());
+        let merged =
+            merge_library(local.to_string(), next.to_string(), Some(old.to_string())).unwrap();
+        assert_eq!(parse(&merged).unwrap(), local);
+        let patch = make_delta(merged, old.to_string()).unwrap();
+        let result = parse(&apply_delta(patch, old.to_string()).unwrap()).unwrap();
+        assert_eq!(result, local);
+        assert_eq!(result["notes"][0]["folder"], home);
+        assert_eq!(result["notes"][1]["folder"], saved);
+        assert_eq!(result["folders"][1], json!({"id":saved,"name":"기록"}));
+    }
 }

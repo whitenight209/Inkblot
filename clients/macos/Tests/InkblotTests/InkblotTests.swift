@@ -20,9 +20,7 @@ struct InkblotTests {
     #expect(db.matches(.tag("지도")).count == 1)
     #expect(
       db.matches(.folder(UUID()), query: "회의 서울".decomposedStringWithCanonicalMapping).count == 1)
-    let rule = Smart(name: "지도", query: "서울 #지도")
-    db.smart.append(rule)
-    #expect(db.matches(.smart(rule.id)).first?.id == db.notes.first?.id)
+    #expect(db.matches(.folder(f)).count == 2)
   }
   @Test func preserve() throws {
     let url = temp()

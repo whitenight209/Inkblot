@@ -101,76 +101,75 @@ async fn migration_and_delta() {
 }
 
 #[tokio::test]
-async fn only_smart_folders_can_be_added() {
+async fn folders_accept_notes_in_full_and_delta_uploads() {
     use serde_json::{json, Value};
     let dir = tempfile::tempdir().unwrap();
     let s = app(dir.path().into(), TOKEN.into()).unwrap();
-    let mut initial: Value = serde_json::from_str(DB).unwrap();
-    let other = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC";
-    let mut plain = initial.clone();
-    plain["folders"]
+    let mut db: Value = serde_json::from_str(DB).unwrap();
+    let parent = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB";
+    let child = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC";
+    db["folders"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"id":other,"name":"일반"}));
-    call(&s, "PUT", LIB, "*", &plain.to_string(), 422).await;
-    let (tag, _) = call(&s, "PUT", LIB, "*", DB, 204).await;
-    for parent in [Value::Null, json!(ID)] {
-        plain["folders"][1]["parent"] = parent;
-        call(&s, "PUT", LIB, &tag, &plain.to_string(), 422).await;
-        let patch = inkcore::make_delta(plain.to_string(), DB.into()).unwrap();
-        call(&s, "PUT", "/v2/delta", &tag, &patch, 422).await;
-    }
-    initial["folders"][0]["id"] = json!(other);
-    call(&s, "PUT", LIB, &tag, &initial.to_string(), 422).await;
-    initial["folders"][0]["id"] = json!(ID);
-    for conditions in [
-        json!([]),
-        json!(["unknown"]),
-        json!([""]),
-        json!("표"),
-        json!([{}]),
-    ] {
-        initial["smart"] =
-            json!([{"id":other,"name":"스마트","query":"  ","conditions":conditions}]);
-        call(&s, "PUT", LIB, &tag, &initial.to_string(), 422).await;
-    }
-    call(&s, "GET", LIB, &tag, "", 304).await;
-    initial["smart"] =
-        json!([{"id":other,"name":"스마트","query":"","conditions":["표"],"any":true}]);
-    let (next, _) = call(&s, "PUT", LIB, &tag, &initial.to_string(), 204).await;
-    let mut edited = initial.clone();
-    edited["smart"][0] = json!({"id":other,"name":"업무","query":"#업무"});
-    let patch = inkcore::make_delta(edited.to_string(), initial.to_string()).unwrap();
-    call(&s, "PUT", "/v2/delta", &next, &patch, 204).await;
+        .push(json!({"id":parent,"name":"업무"}));
+    let (tag, _) = call(&s, "PUT", LIB, "*", &db.to_string(), 204).await;
+    let mut next = db.clone();
+    next["folders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":child,"name":"기록","parent":parent}));
+    next["notes"] = json!([{"id":"DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD","folder":child,
+        "pinned":false,"created":0,"updated":1,"attachments":[],"document":{"type":"doc","content":[{"type":"paragraph"}]}}]);
+    let patch = inkcore::make_delta(next.to_string(), db.to_string()).unwrap();
+    let (last, _) = call(&s, "PUT", "/v2/delta", &tag, &patch, 204).await;
+    let mut bad = next.clone();
+    bad["folders"][0]["id"] = json!("EEEEEEEE-EEEE-EEEE-EEEE-EEEEEEEEEEEE");
+    call(&s, "PUT", LIB, &last, &bad.to_string(), 422).await;
+    bad = next.clone();
+    bad["folders"][1]["parent"] = json!(child);
+    call(&s, "PUT", LIB, &last, &bad.to_string(), 422).await;
+    bad = next.clone();
+    bad["smart"] =
+        json!([{"id":"EEEEEEEE-EEEE-EEEE-EEEE-EEEEEEEEEEEE","name":"폐기","query":"#tag"}]);
+    call(&s, "PUT", LIB, &last, &bad.to_string(), 422).await;
+    let patch = inkcore::make_delta(bad.to_string(), next.to_string()).unwrap();
+    call(&s, "PUT", "/v2/delta", &last, &patch, 422).await;
     drop(s);
     let reopened = app(dir.path().into(), TOKEN.into()).unwrap();
-    let (_, body) = call(&reopened, "GET", LIB, "", "", 200).await;
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), edited);
+    let (saved, body) = call(&reopened, "GET", LIB, "", "", 200).await;
+    assert_eq!(saved, last);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), next);
 }
 
 #[tokio::test]
-async fn legacy_folders_keep_membership_without_allowing_recreation() {
+async fn converts_saved_searches_once_without_moving_notes() {
     use serde_json::{json, Value};
     let dir = tempfile::tempdir().unwrap();
     let mut old: Value = serde_json::from_str(DB).unwrap();
-    old["smart"] =
-        json!([{"id":"CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC", "name":"기존 검색", "query":""}]);
-    let id = "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD";
-    old["folders"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"id":id,"name":"이전","parent":ID}));
-    old["notes"] = json!([{"id":"BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB","folder":id,"pinned":false,
+    let id = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC";
+    old["smart"] = json!([{"id":id, "name":"기록", "query":"#업무","conditions":["고정됨"]}]);
+    old["notes"] = json!([{"id":"BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB","folder":ID,"pinned":true,
         "created":0,"updated":1,"attachments":[],"document":{"type":"doc","content":[{"type":"paragraph"}]}}]);
-    fs::write(dir.path().join("Library-v2.json"), old.to_string()).unwrap();
+    let old_tag = etag(&old.to_string());
+    inkcore::save_library(
+        dir.path()
+            .join("inkblot-v2.db")
+            .to_str()
+            .unwrap()
+            .to_owned(),
+        old.to_string(),
+        Some(old_tag.clone()),
+    )
+    .unwrap();
     let s = app(dir.path().into(), TOKEN.into()).unwrap();
-    let (tag, _) = call(&s, "GET", LIB, "", "", 200).await;
-    old["folders"][1]["name"] = json!("이름 변경");
-    let (next, _) = call(&s, "PUT", LIB, &tag, &old.to_string(), 204).await;
-    let mut moved = old.clone();
-    moved["folders"].as_array_mut().unwrap().pop();
-    moved["notes"][0]["folder"] = json!(ID);
-    let (last, _) = call(&s, "PUT", LIB, &next, &moved.to_string(), 204).await;
-    call(&s, "PUT", LIB, &last, &old.to_string(), 422).await;
-    call(&s, "GET", LIB, &last, "", 304).await;
+    let (tag, body) = call(&s, "GET", LIB, &old_tag, "", 200).await;
+    assert_ne!(tag, old_tag);
+    let db: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(db["folders"][1], json!({"id":id,"name":"기록"}));
+    assert_eq!(db["smart"], json!([]));
+    assert_eq!(db["notes"], old["notes"]);
+    call(&s, "PUT", LIB, &old_tag, &old.to_string(), 412).await;
+    drop(s);
+    let s = app(dir.path().into(), TOKEN.into()).unwrap();
+    call(&s, "GET", LIB, &tag, "", 304).await;
 }
